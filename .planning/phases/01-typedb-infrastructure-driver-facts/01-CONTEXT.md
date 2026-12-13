@@ -26,7 +26,12 @@ The brain's own TypeDB 3.16 RC server runs in a pinned container on 127.0.0.1:17
 - [Container] Q: "Restart policy and readiness" → Selected: "`restart: unless-stopped`; readiness = log line `Ready!`" — one line
 - [Credentials] Q: "Where the brain user's password lives" → Selected: "gitignored `.env` plus committed `.env.example`; default admin password changed on first start by an init script" — local file, can move to Keychain later
 - [Tests] Q: "Test markers" → Selected: "`@pytest.mark.integration` for tests needing TypeDB; unit tests run without Docker" — test markers only
-- [Version pin] Q: "Pin mechanism" → Selected: "pins in one `versions.toml`; smoke test compares server-reported version and `typedb_driver.__version__` against it" — one file and one test
+- [Version pin] Q: "Pin mechanism" → Selected: "pins in one `versions.toml`; smoke test compares server-reported version and the installed driver version against it (see version-read decision below)" — one file and one test
+
+- [Safety] Q: "NUL bytes (driver silently truncates at NUL)" → Selected: "strip NUL from free text at the boundary helper; reject NUL in @key values; tests pin the real truncation behaviour" — boundary helper only, one test
+- [Credentials] Q: "Who creates .env" → Selected: "brain-up generates passwords with secrets.token_urlsafe(32) and writes .env with mode 0600 if missing; never overwrites" — local script behaviour
+- [Tests] Q: "Integration tests when server unreachable" → Selected: "excluded from default pytest run (opt-in marker); when selected and server unreachable they error, not skip" — pytest config only
+- [Version pin] Q: "How to read versions" → Selected: "importlib.metadata.version('typedb-driver') and driver.server_version().version (typedb_driver.__version__ does not exist)" — corrects earlier decision, one test
 
 ### Claude's Discretion
 - Exact integration-test file split and fixture design
