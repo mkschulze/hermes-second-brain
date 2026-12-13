@@ -560,7 +560,7 @@ Plain `threading.Thread` is fine in tests; Phase 4's Hermes code must use `spawn
 
 3. **Should the suite include the #8063 crash shape anywhere?**
    - Recommendation: no. Document it; if an RC bump needs a re-check, do it by hand against a throwaway container on a free port, as done in this research.
-   - **RESOLVED:** as recommended; #8063 shape never in tests/ or src/ (01-03 grep check); #8061 only as strict-xfail canary.
+   - **RESOLVED:** as recommended; #8063 shape never in tests/ or src/ (01-04 grep check); #8061 only as strict-xfail canary.
 
 4. **Default `uv run pytest` behaviour.**
    - Recommendation: `addopts = "-m 'not integration'"` so unit tests run without Docker, and document `uv run --env-file .env pytest -m integration` as the integration command. Integration tests fail, not skip, when the server is unreachable.
