@@ -56,7 +56,9 @@ def test_bindable_key_rejects_lone_surrogate():
         bindable_key("k\ud800")
 
 
-@pytest.mark.parametrize("x", [0.5, 1e-05, 5e-324, 0.0, -0.0, 1.0, -1.0, 0.30000000000000004])
+@pytest.mark.parametrize(
+    "x", [0.5, 1e-05, 5e-324, 0.0, -0.0, 1.0, -1.0, 0.30000000000000004]
+)
 def test_threshold_literal_is_repr_of_float(x):
     out = threshold_literal(x)
     assert out == repr(float(x))
