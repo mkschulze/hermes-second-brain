@@ -34,7 +34,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. The integration suite passes against the running server with `typedb-driver==3.16.0rc0`. It covers a byte-exact bound-parameter round trip (quotes, backslashes, NUL, unicode), vector insert, cosine similarity search, vector read-back, and concurrent readers plus one writer on a shared driver.
   3. The suite settles the two open questions and records the outcome. First: can the `cosine_similarity_search` threshold be bound? If not, a validated float literal is used, rejecting NaN and infinity. Second: does the `not {}` exclusion shape return correct rows at 200+ links after a 1 s stats wait? If not, exclusion moves to Python set logic.
   4. A version-pin smoke check fails loudly when the server or driver version differs from the pin.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Brain server up with one command (digest-pinned, loopback-only, named volume, brain user), uv/pytest harness, version-pin smoke check (tracer first; package-legitimacy checkpoint)
+- [ ] 01-02-PLAN.md — Boundary helper (NUL, surrogates, threshold literal) and bound-parameter + vector facts F1-F11
+- [ ] 01-03-PLAN.md — Concurrency and not{} shape facts at 64-300 links, #8061 canary, committed docs/driver-facts.md
 **Research**: Needed (`--research-phase`). Topics: threshold binding via `given`, nested policy-function body, concurrent `put` conflict semantics, and the RC user/permission model.
 
 ### Phase 2: Safety Kernel & Schema v1
