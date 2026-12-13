@@ -7,7 +7,7 @@
 
 ### Infrastructure
 
-- [ ] **INFR-01**: User can start the brain's own TypeDB 3.16 RC container (pinned by digest) on 127.0.0.1:1760/1761 with a named volume and a dedicated TypeDB user
+- [x] **INFR-01**: User can start the brain's own TypeDB 3.16 RC container (pinned by digest) on 127.0.0.1:1760/1761 with a named volume and a dedicated TypeDB user
 - [ ] **INFR-02**: Driver/server pairing (`typedb-driver==3.16.0rc0` exact) is checked by an integration test suite covering bound-parameter round trip, vector insert/search, threshold handling, and the `not {}` query shape at 200+ links
 - [ ] **INFR-03**: User can export a project database (native + JSONL) and restore it on a fresh server, and the RC-bump runbook requires this before any version change
 
@@ -116,7 +116,7 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INFR-01 | Phase 1 | Pending |
+| INFR-01 | Phase 1 | Complete |
 | INFR-02 | Phase 1 | Pending |
 | INFR-03 | Phase 2 | Pending |
 | SAFE-01 | Phase 2 | Pending |

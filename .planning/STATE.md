@@ -5,16 +5,16 @@ milestone_name: Second Brain v1
 current_phase: 1
 current_phase_name: TypeDB Infrastructure & Driver Facts
 status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-12-13T22:53:43.229Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-12-13T22:57:20.795Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 1 execution started
-state_head: 2b1ffdd7ae55b6779f84f294db43e2d961fffaef
+state_head: fa62638fdb901c115ee7f3f656828e804a9a6647
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 4
-  completed_plans: 1
+  completed_plans: 2
 ---
 
 # Project State
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 ## Current Position
 
 Phase: 1 (TypeDB Infrastructure & Driver Facts) — EXECUTING
-Plan: 2 of 4
+Plan: 3 of 4
 Status: Ready to execute
 Last activity: 2026-12-13 — Phase 1 execution started
 
@@ -58,6 +58,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 25min | 3 tasks | 12 files |
+| Phase 1 P02 | 20min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -71,6 +72,7 @@ Recent decisions affecting current work:
 - [Roadmap]: Recall is built and baselined on fixtures (Phase 3) before Hermes is wired (Phase 4) and before extraction (Phase 5).
 - [Phase 01]: Plan commits measured from aeeb694 (config commit), ruff excludes .planning/.gsd/.claude
 - [Phase 01]: provision.py: guards before connect, fresh admin driver after rotation, .env via O_EXCL mode 0600, brain user synced on every brain-up
+- [Phase 1]: 01-02: --load-brain-env pytest option reads TYPEDB_BRAIN_* from the repo env file in Python; env-var-only default still errors, never skips
 
 ### Pending Todos
 
@@ -93,6 +95,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-13T22:53:43.211Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-12-13T22:57:20.772Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None
