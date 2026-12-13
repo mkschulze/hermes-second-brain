@@ -101,3 +101,47 @@ def test_settings_accepts_loopback_addresses(address):
 def test_settings_rejects_non_loopback_address(address):
     with pytest.raises(SettingsError, match="not loopback"):
         Settings.from_env(_env(address))
+
+
+def test_main_reports_driver_and_os_errors_without_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    from typedb.driver import TypeDBDriverException
+
+    from typedb_brain.infra import provision as prov
+
+    monkeypatch.chdir(
+        tmp_path
+    )  # no versions.toml here: FileNotFoundError is an OSError
+    monkeypatch.setattr(prov, "_login", lambda *a: (_ for _ in ()).throw(OSError("x")))
+    assert prov.main() == 1
+    assert "brain-up:" in capsys.readouterr().err
+
+    def boom(*a):
+        raise TypeDBDriverException("server said no")
+
+    monkeypatch.setattr(prov, "provision", boom)
+    assert prov.main() == 1
+    assert "server said no" in capsys.readouterr().err
+
+
+def test_provision_closes_admin_driver_when_password_rotation_fails(monkeypatch):
+    from typedb.driver import TypeDBDriverException
+
+    from typedb_brain.infra import provision as prov
+
+    class Driver:
+        closed = False
+
+        @property
+        def users(self):
+            raise TypeDBDriverException("password policy")
+
+        def close(self):
+            self.closed = True
+
+    d = Driver()
+    monkeypatch.setattr(prov, "_login", lambda *a: d)
+    with pytest.raises(TypeDBDriverException):
+        provision("127.0.0.1:1", "x" * 40, "brain", "p" * 40)
+    assert d.closed

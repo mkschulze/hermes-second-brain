@@ -90,8 +90,10 @@ def provision(
     status = []
     driver = _login(address, "admin", _DEFAULT_ADMIN_PASSWORD)
     if driver is not None:
-        driver.users.get("admin").update_password(admin_password)
-        driver.close()  # a pre-rotation driver is unusable afterwards
+        try:
+            driver.users.get("admin").update_password(admin_password)
+        finally:
+            driver.close()  # a pre-rotation driver is unusable afterwards
         status.append("admin password rotated")
     driver = _login(address, "admin", admin_password)
     if driver is None:
@@ -135,6 +137,9 @@ def main() -> int:
             driver.close()
     except (ProvisionError, SettingsError) as e:
         print(f"brain-up: {e}", file=sys.stderr)
+        return 1
+    except (TypeDBDriverException, OSError) as e:
+        print(f"brain-up: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     except pins.PinMismatch as e:
         print(f"brain-up: version pin mismatch: {e}", file=sys.stderr)
