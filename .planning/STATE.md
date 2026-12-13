@@ -4,17 +4,17 @@ milestone: v1.0
 milestone_name: Second Brain v1
 current_phase: 1
 current_phase_name: TypeDB Infrastructure & Driver Facts
-status: executing
-stopped_at: Completed 01-03-PLAN.md
-last_updated: "2026-12-13T22:59:52.006Z"
+status: verifying
+stopped_at: Completed 01-04-PLAN.md
+last_updated: "2026-12-13T23:04:24.665Z"
 last_activity: 2026-12-13
 last_activity_desc: Phase 1 execution started
-state_head: 6a0d883101a3afc904664ce4b812e34e7fee33f9
+state_head: 02fa75f4806e21099e12dbbd6689fd5512107302
 progress:
   total_phases: 6
   completed_phases: 0
   total_plans: 4
-  completed_plans: 3
+  completed_plans: 4
 ---
 
 # Project State
@@ -30,7 +30,7 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 
 Phase: 1 (TypeDB Infrastructure & Driver Facts) — EXECUTING
 Plan: 4 of 4
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-13 — Phase 1 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -60,6 +60,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase 01 P01 | 25min | 3 tasks | 12 files |
 | Phase 1 P02 | 20min | 2 tasks | 6 files |
 | Phase 01-typedb-infrastructure-driver-facts P03 | 15min | 2 tasks | 5 files |
+| Phase 01 P04 | 20min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -75,6 +76,8 @@ Recent decisions affecting current work:
 - [Phase 01]: provision.py: guards before connect, fresh admin driver after rotation, .env via O_EXCL mode 0600, brain user synced on every brain-up
 - [Phase 1]: 01-02: --load-brain-env pytest option reads TYPEDB_BRAIN_* from the repo env file in Python; env-var-only default still errors, never skips
 - [Phase 01-typedb-infrastructure-driver-facts]: 01-03: bindable_text strips NUL, bindable_key rejects NUL, both reject lone surrogates; threshold_literal limits to finite [-1,1]; threshold and limit cannot be bound (REP257/TQL03)
+- [Phase 01]: not{} exclusion stays in TypeQL for the five tested shapes (64-300 links, after 1.5 s stats wait); any new shape needs its own regression test; Python set logic is the fallback
+- [Phase 01]: Writer retries STC2 only; CNT9 key violations are not retryable
 
 ### Pending Todos
 
@@ -97,6 +100,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-13T22:59:51.984Z
-Stopped at: Completed 01-03-PLAN.md
+Last session: 2026-12-13T23:04:24.647Z
+Stopped at: Completed 01-04-PLAN.md
 Resume file: None
