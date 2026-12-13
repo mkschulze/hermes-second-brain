@@ -27,7 +27,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 **Project isolation**
 - [ ] Strict one TypeDB database per project (`hermes_memory_<project>`), including user preferences — nothing crosses projects
 - [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
-- [ ] Own TypeDB container (port 1750) and own TypeDB user; not the TaxOn databases, not through the TaxOn core
+- [ ] Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP) and own TypeDB user; not the TaxOn databases, not through the TaxOn core
 
 **Plugin (Hermes MemoryProvider)**
 - [ ] Plugin under `plugins/memory/typedb_brain/` implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
@@ -86,7 +86,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - **Tech stack**: TypeDB 3.16 RC, pinned — vectors only exist there; risk of syntax/storage change before GA, re-check on each RC bump
 - **Tech stack**: Python package, plugin under `plugins/memory/typedb_brain/` — Hermes plugin convention
 - **Dependency**: Hermes v1.0.2 (commit `750c82d`), installed in a local venv here — same pin as TaxOn 11-27, not blocked on it
-- **Infrastructure**: Own TypeDB container on port 1750 — avoids TaxOn 1733/1734, worktrees 1741/1742, Apex 1732
+- **Infrastructure**: Own TypeDB container on 127.0.0.1:1760/1761 — 1750/1751 taken by steuerrecht-typedb; avoids taxon 1734/1740, Apex 1732
 - **Performance**: `prefetch` runs before every model call; `sync_turn` must never block the agent loop
 - **Security**: Secrets filtered before any storage or embedding; TypeQL strings escaped (no bound parameters in driver)
 - **Privacy**: Default embedding model is local
@@ -108,8 +108,10 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | Explicit `memory.project` key, fail closed | Wrong-project routing would leak; cwd and profile names are unreliable | — Pending |
 | Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | — Pending |
 | Never delete knowledge; `supersedes` links | Keeps history, auditable | — Pending |
+| Retract (redact, keep node) + `brain purge` only for secret/PII incidents | A leaked secret must be removable incl. WAL/exports; everything else stays never-delete | — Pending |
+| Bound parameters (`given_rows`) for all conversation text and vectors | Verified live on rc1; escaping only as backstop | — Pending |
 | Hermes v1.0.2 / `750c82d` installed locally | Matches TaxOn pin; unblocks integration tests | — Pending |
-| TypeDB port 1750 | No clash with existing containers | — Pending |
+| TypeDB port 1760/1761 | 1750 taken by steuerrecht-typedb (found in research) | — Pending |
 | No Obsidian | TypeDB Studio covers browsing | — Pending |
 | v1 done = recall quality bar (dev + heldout eval) + daily use + tagged release | "Operational" brain, measurable recall | — Pending |
 

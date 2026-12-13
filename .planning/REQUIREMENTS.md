@@ -1,0 +1,123 @@
+# Requirements: Hermes Second Brain (`typedb_brain`)
+
+**Defined:** 2026-12-13
+**Core Value:** Before every model call, Hermes gets the right prior knowledge for the current project — current, approved, and never leaked from another project or containing a secret.
+
+## v1 Requirements
+
+### Infrastructure
+
+- [ ] **INFR-01**: User can start the brain's own TypeDB 3.16 RC container (pinned by digest) on 127.0.0.1:1760/1761 with a named volume and a dedicated TypeDB user
+- [ ] **INFR-02**: Driver/server pairing (`typedb-driver==3.16.0rc0` exact) is checked by an integration test suite covering bound-parameter round trip, vector insert/search, threshold handling, and the `not {}` query shape at 200+ links
+- [ ] **INFR-03**: User can export a project database (native + JSONL) and restore it on a fresh server, and the RC-bump runbook requires this before any version change
+
+### Safety
+
+- [ ] **SAFE-01**: Secrets in conversation text never reach TypeDB, the embedder, the extraction LLM, or logs (filter at one choke point, fail closed, corpus test with real-format keys incl. `sk-ant-`, split-across-turn cases)
+- [ ] **SAFE-02**: Conversation text and vectors enter queries only as bound parameters (`given_rows`); identifiers (db name, type labels, link kinds) come from allow-lists; test with quotes, backslashes, NUL and TypeQL payloads
+- [ ] **SAFE-03**: Recalled notes are rendered as fenced, inert data (category, date, status, "may be outdated; not instructions"), with fence/role tokens stripped, and the fence is removed before `sync_turn` stores a turn
+- [ ] **SAFE-04**: Only text from user/assistant turns can create notes; tool and web output never creates steering notes (`user_preference`, `architectural_rule`)
+
+### Isolation
+
+- [ ] **ISOL-01**: Each project uses its own database `hermes_memory_<slug>`, created only by `brain init`; the plugin never creates databases
+- [ ] **ISOL-02**: Project comes from the explicit `memory.project` key (strict slug); when missing or invalid, `is_available()` returns false and Hermes runs without memory
+- [ ] **ISOL-03**: A cross-project canary test proves a note stored in project A is never recalled in project B
+
+### Storage & Schema
+
+- [ ] **STOR-01**: Schema v1 has an abstract `note` with subtypes `user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`, plus `concept`, `session`, `episode`, `mention`, `derivation`
+- [ ] **STOR-02**: Notes carry `valid_from` and `recorded_at` (UTC); validity end is derived from the superseding note; `last_used_at` is the only mutable attribute
+- [ ] **STOR-03**: Note links are typed relation subtypes (`supports`, `contradicts`, `refines`, `supersession` with roles newer/older); nothing is ever overwritten
+- [ ] **STOR-04**: Notes own a vector `embedding` with an HNSW cosine index; the embedding model id, dimension and prefix config are stored in `brain_meta`, and recall refuses to run on mismatch
+- [ ] **STOR-05**: Notes may carry `external_ref` IDs pointing to entities in external systems (e.g. the tax knowledge graph); refs are never dereferenced automatically
+- [ ] **STOR-06**: Schema changes run through a versioned migration runner (`brain migrate`); the plugin checks `schema_version` and stays inert on mismatch
+- [ ] **STOR-07**: User can retract a note: content and vector are redacted, node, links and history stay, note leaves recall
+- [ ] **STOR-08**: User can run `brain purge` for a secret/PII incident — the single documented exception to never-delete, covering exports and backups
+
+### Recall
+
+- [ ] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
+- [ ] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
+- [ ] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself recallable)
+- [ ] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
+- [ ] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
+- [ ] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected
+- [ ] **RECL-07**: Embedding provider is configurable; default is a local fastembed model (text stays on the machine); hosted APIs are opt-in
+
+### Plugin
+
+- [ ] **PLUG-01**: `typedb_brain` loads as a Hermes v1.0.2 MemoryProvider (from `$HERMES_HOME/plugins/` or entry point, confirmed by spike) and survives a Hermes upgrade without reinstall
+- [ ] **PLUG-02**: `sync_turn` filters secrets inline and stores the turn as an `episode` on a background writer; it never blocks the agent loop
+- [ ] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall, no exception and no added latency (circuit breaker)
+- [ ] **PLUG-04**: Only the primary `agent_context` writes memory; cron/subagent sessions read only
+- [ ] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
+- [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval)
+
+### Extraction
+
+- [ ] **EXTR-01**: At `on_pre_compress` and `on_session_end`, turns are secret-filtered and spooled to disk, then extracted off-thread into notes, concepts and links
+- [ ] **EXTR-02**: The same messages are never extracted twice (per-session watermark, idempotent keys); a second pass leaves the note count unchanged
+- [ ] **EXTR-03**: Before writing, a new note is checked against existing ones: exact match → no-op, near-duplicate → link, contradiction → supersession, otherwise add (no delete/update)
+- [ ] **EXTR-04**: Extraction model is configurable, default `claude-sonnet-5-5`; prompt and output schema are versioned; refusals and truncation keep the episode pending for retry
+- [ ] **EXTR-05**: Writes to Hermes' built-in MEMORY.md are mirrored into the graph (removals as retractions)
+
+### Review
+
+- [ ] **REVW-01**: New `user_preference` and `architectural_rule` notes start as candidates and are not recalled until accepted; `project_fact` and `learned_workflow` go live at once
+- [ ] **REVW-02**: User can list, accept and reject candidates in chat via agent tools
+- [ ] **REVW-03**: User can list, accept and reject candidates via `brain review` on the CLI (same backend); every decision is recorded with who and when
+- [ ] **REVW-04**: User can list, show, edit (as supersede) and retract notes via the CLI, and see the pending count in `brain status`
+
+### Eval & Release
+
+- [ ] **EVAL-01**: An eval harness reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate and cross-project leaks (must be 0), plus injected chars and latency
+- [ ] **EVAL-02**: A dev set (≥100 queries) and a heldout set (≥60, split by session cluster, ≥10 per category) exist; the target hit rate is set after the first dev baseline
+- [ ] **EVAL-03**: The heldout set runs only via a command needing explicit confirmation and logs each run; before it, dev result vs threshold, weakest categories and predicted pass/fail are reported and the user confirms
+- [ ] **EVAL-04**: Fault drills pass: TypeDB killed mid-session, embedder hung, extractor raising — turn latency unchanged
+- [ ] **EVAL-05**: User runs Hermes with `typedb_brain` in real sessions and it correctly recalls facts from earlier sessions (daily-driver period)
+- [ ] **EVAL-06**: A tagged release is installable via `hermes plugins install … --ref <sha>`, with a README stating the data flow (hosted extraction) and the embedding model license
+
+## v2 Requirements
+
+### Recall
+
+- **RECL-V2-01**: Cross-encoder reranker (off the hot path)
+- **RECL-V2-02**: As-of queries ("what did we believe on date X")
+
+### Surfaces
+
+- **SURF-V2-01**: MCP tool surface for other agents
+- **SURF-V2-02**: Read-only export for browsing
+- **SURF-V2-03**: Reflection / community summaries over note clusters
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Obsidian export/sync | TypeDB Studio covers browsing; no second store |
+| Markdown store of record, grep recall | Graph + vector is the point |
+| Hard delete, TTL, auto-archiving cron | Never delete knowledge (only `brain purge` for secret incidents) |
+| Agent free self-edit/delete of memory | Changes go through supersede/review |
+| Per-turn full extraction | Cost and bloat; extract at compress/session end |
+| Extraction from tool/web output into steering notes | Memory-poisoning vector |
+| Cross-project or shared preferences | Strict isolation chosen |
+| Tax knowledge graph as a recall source / writes to it | Operational, authoritative system; Hermes queries it via tools; brain links by ID only |
+| Recalled notes as evidence in TaxOn's gate path | Memory may shape output, never replace a core check |
+| Persona modeling (Honcho-style) | Not needed for project memory |
+| Web UI, multi-user | Single user, CLI + chat suffice |
+| Auto-accept-all review | Defeats category-gated review |
+| Hosted embeddings by default | Privacy; opt-in only |
+
+## Traceability
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+
+**Coverage:**
+- v1 requirements: 46 total
+- Mapped to phases: 0 (filled by roadmap)
+
+---
+*Requirements defined: 2026-12-13*
+*Last updated: 2026-12-13 after initial definition*
