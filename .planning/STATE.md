@@ -86,8 +86,8 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump.
-- [Phase 1]: Open questions: threshold binding in `cosine_similarity_search`, and whether `not {}` works at 200+ links (issues #8061/#8063). The answers decide the Phase 2/3 query shape.
+- [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
+- [Phase 1 → 4]: Loopback guard lives only in `Settings.from_env`; extend to `Settings()`/`connect()` when the plugin builds settings (review IN-02).
 - [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
 - [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
 
@@ -101,6 +101,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-13T23:04:24.647Z
+Last session: 2026-12-14
 Stopped at: Phase 1 complete, ready to plan Phase 02
 Resume file: None

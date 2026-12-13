@@ -12,7 +12,8 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 
 ### Validated
 
-(None yet — ship to validate)
+- ✓ Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP, digest-pinned, named volume) and own non-admin TypeDB user; admin password rotated — Phase 1
+- ✓ Driver facts the schema and recall rely on are proven by tests (`docs/driver-facts.md`, F1-F24) — Phase 1
 
 ### Active
 
@@ -27,7 +28,6 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 **Project isolation**
 - [ ] Strict one TypeDB database per project (`hermes_memory_<project>`), including user preferences — nothing crosses projects
 - [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
-- [ ] Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP) and own TypeDB user; not the TaxOn databases, not through the TaxOn core
 
 **Plugin (Hermes MemoryProvider)**
 - [ ] Plugin under `plugins/memory/typedb_brain/` (thin wrapper over the `src/typedb_brain/` package, Phase 4) implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
@@ -109,11 +109,15 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | — Pending |
 | Never delete knowledge; `supersedes` links | Keeps history, auditable | — Pending |
 | Retract (redact, keep node) + `brain purge` only for secret/PII incidents | A leaked secret must be removable incl. WAL/exports; everything else stays never-delete | — Pending |
-| Bound parameters (`given_rows`) for all conversation text and vectors | Verified live on rc1; escaping only as backstop | — Pending |
+| Bound parameters (`given_rows`) for all conversation text and vectors | Verified live on rc1; escaping only as backstop | ✓ Proven Phase 1 (F1-F4). Threshold and limit cannot be bound (REP257/TQL03): threshold via `threshold_literal`, limit a fixed int literal |
 | Hermes v1.0.2 / `750c82d` installed locally | Matches TaxOn pin; unblocks integration tests | — Pending |
-| TypeDB port 1760/1761 | 1750 taken by steuerrecht-typedb (found in research) | — Pending |
+| TypeDB port 1760/1761 | 1750 taken by steuerrecht-typedb (found in research) | ✓ Running Phase 1, loopback-only; `Settings.from_env` rejects non-loopback addresses (TLS off) |
 | No Obsidian | TypeDB Studio covers browsing | — Pending |
 | v1 done = recall quality bar (dev + heldout eval) + daily use + tagged release | "Operational" brain, measurable recall | — Pending |
+| Relative imports only inside `src/typedb_brain` | Hermes loads the package under another module name (Phase 4 research) | ✓ Enforced by `tests/unit/test_relative_imports.py` — Phase 1 |
+| `not {}` exclusion stays in TypeQL for the five tested shapes | Correct at 64-300 links; #8061 canary strict-xfail | ✓ Phase 1; any new shape needs its own regression test, Python set logic is the fallback |
+| Writer retries STC2 only | CNT9 key violations are not retryable | ✓ Phase 1 (F18-F20) |
+| Phase commits go to `main` | Solo repo, no remote; user decision 2026-12-14 | ✓ `git.allow_default_branch_commits=true` |
 
 ## Evolution
 
@@ -133,4 +137,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-13 after initialization*
+*Last updated: 2026-12-14 after Phase 1*
