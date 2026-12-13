@@ -16,7 +16,7 @@ The build follows the research order and its hard dependencies. First, the brain
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: TypeDB Infrastructure & Driver Facts** - Own pinned TypeDB container; driver/server behaviour locked by an integration suite
+- [x] **Phase 1: TypeDB Infrastructure & Driver Facts** - Own pinned TypeDB container; driver/server behaviour locked by an integration suite (completed 2026-12-14)
 - [ ] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore
 - [ ] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target
 - [ ] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks
@@ -34,7 +34,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. The integration suite passes against the running server with `typedb-driver==3.16.0rc0`. It covers a byte-exact bound-parameter round trip (quotes, backslashes, unicode; NUL is truncated by the driver, so it is stripped from text, rejected in keys and pinned by a test — see docs/driver-facts.md), vector insert, cosine similarity search, vector read-back, and concurrent readers plus one writer on a shared driver.
   3. The suite settles the two open questions and records the outcome. First: can the `cosine_similarity_search` threshold be bound? If not, a validated float literal is used, rejecting NaN and infinity. Second: does the `not {}` exclusion shape return correct rows at 200+ links after a 1 s stats wait? If not, exclusion moves to Python set logic.
   4. A version-pin smoke check fails loudly when the server or driver version differs from the pin.
-**Plans**: 4/4 plans executed
+**Plans**: 4/4 plans complete
 
 Plans:
 - [x] 01-01-PLAN.md — Brain server up with one command (digest-pinned, loopback-only, named volume), project bootstrap, brain user provisioned with .env written once (tracer first; package-legitimacy checkpoint)
@@ -115,7 +115,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. TypeDB Infrastructure & Driver Facts | 4/4 | In Progress | - |
+| 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 0/TBD | Not started | - |
 | 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
