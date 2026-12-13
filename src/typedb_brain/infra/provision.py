@@ -59,6 +59,8 @@ def read_env_file(path: Path) -> dict[str, str]:
             raise ProvisionError(
                 f"{path} line {n}: expected KEY=value with no quotes, whitespace, $ or backslash"
             )
+        if key in env:  # uv keeps the first value, a dict the last
+            raise ProvisionError(f"{path} line {n}: duplicate key {key}")
         env[key] = value
     return env
 

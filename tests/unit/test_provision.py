@@ -166,3 +166,11 @@ def test_read_env_file_rejects_lines_dotenv_would_read_differently(tmp_path, lin
     with pytest.raises(ProvisionError, match="line 2") as exc:
         read_env_file(path)
     assert "abc" not in str(exc.value) and "a$b" not in str(exc.value)
+
+
+def test_read_env_file_rejects_duplicate_keys(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("A=first\nB=x\nA=second\n")
+    with pytest.raises(ProvisionError, match="line 3: duplicate key A") as exc:
+        read_env_file(path)
+    assert "first" not in str(exc.value) and "second" not in str(exc.value)
