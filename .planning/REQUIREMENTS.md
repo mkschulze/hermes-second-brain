@@ -77,6 +77,9 @@
 - [ ] **EVAL-04**: Fault drills pass: TypeDB killed mid-session, embedder hung, extractor raising — turn latency unchanged
 - [ ] **EVAL-05**: User runs Hermes with `typedb_brain` in real sessions and it correctly recalls facts from earlier sessions (daily-driver period)
 - [ ] **EVAL-06**: A tagged release is installable via `hermes plugins install … --ref <sha>`, with a README stating the data flow (hosted extraction) and the embedding model license
+- [ ] **EVAL-07**: Volume tests at 1k, 10k and 50k notes report recall latency and hit rate; prefetch stays within its deadline at 50k
+- [ ] **EVAL-08**: User can run `brain audit-secrets` to scan a project database for secret patterns that slipped past the filter
+- [ ] **EVAL-09**: `last_used_at` updates are batched off the hot path; a recall burst produces at most one write per note per interval
 
 ## v2 Requirements
 
@@ -113,11 +116,61 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
+| INFR-01 | Phase 1 | Pending |
+| INFR-02 | Phase 1 | Pending |
+| INFR-03 | Phase 2 | Pending |
+| SAFE-01 | Phase 2 | Pending |
+| SAFE-02 | Phase 2 | Pending |
+| SAFE-03 | Phase 4 | Pending |
+| SAFE-04 | Phase 5 | Pending |
+| ISOL-01 | Phase 2 | Pending |
+| ISOL-02 | Phase 4 | Pending |
+| ISOL-03 | Phase 3 | Pending |
+| STOR-01 | Phase 2 | Pending |
+| STOR-02 | Phase 2 | Pending |
+| STOR-03 | Phase 2 | Pending |
+| STOR-04 | Phase 2 | Pending |
+| STOR-05 | Phase 2 | Pending |
+| STOR-06 | Phase 2 | Pending |
+| STOR-07 | Phase 5 | Pending |
+| STOR-08 | Phase 6 | Pending |
+| RECL-01 | Phase 4 | Pending |
+| RECL-02 | Phase 3 | Pending |
+| RECL-03 | Phase 3 | Pending |
+| RECL-04 | Phase 3 | Pending |
+| RECL-05 | Phase 3 | Pending |
+| RECL-06 | Phase 3 | Pending |
+| RECL-07 | Phase 3 | Pending |
+| PLUG-01 | Phase 4 | Pending |
+| PLUG-02 | Phase 4 | Pending |
+| PLUG-03 | Phase 4 | Pending |
+| PLUG-04 | Phase 4 | Pending |
+| PLUG-05 | Phase 4 | Pending |
+| PLUG-06 | Phase 5 | Pending |
+| EXTR-01 | Phase 5 | Pending |
+| EXTR-02 | Phase 5 | Pending |
+| EXTR-03 | Phase 5 | Pending |
+| EXTR-04 | Phase 5 | Pending |
+| EXTR-05 | Phase 5 | Pending |
+| REVW-01 | Phase 5 | Pending |
+| REVW-02 | Phase 5 | Pending |
+| REVW-03 | Phase 5 | Pending |
+| REVW-04 | Phase 5 | Pending |
+| EVAL-01 | Phase 3 | Pending |
+| EVAL-02 | Phase 3 | Pending |
+| EVAL-03 | Phase 6 | Pending |
+| EVAL-04 | Phase 6 | Pending |
+| EVAL-05 | Phase 6 | Pending |
+| EVAL-06 | Phase 6 | Pending |
+| EVAL-07 | Phase 6 | Pending |
+| EVAL-08 | Phase 6 | Pending |
+| EVAL-09 | Phase 6 | Pending |
 
 **Coverage:**
-- v1 requirements: 46 total
-- Mapped to phases: 0 (filled by roadmap)
+- v1 requirements: 49 total
+- Mapped to phases: 49
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-12-13*
-*Last updated: 2026-12-13 after initial definition*
+*Last updated: 2026-12-13 after roadmap creation (traceability filled)*

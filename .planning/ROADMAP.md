@@ -1,0 +1,113 @@
+# Roadmap: Hermes Second Brain (`typedb_brain`)
+
+## Overview
+
+The build follows the research order and its hard dependencies. First, the brain's own TypeDB 3.16 RC server runs, and the driver behaviour that everything else relies on is checked by tests: binding, vectors and query shapes. Second, the write boundary is made safe and isolated, and schema v1 is fixed. Third, recall is built and measured on fixture data, so the dev baseline sets the hit-rate target before any LLM noise enters. Fourth, recall is connected to Hermes as a MemoryProvider. Fifth, extraction, dedup, supersede and review fill memory with curated knowledge. Last, the brain is hardened, passes the single-use heldout gate and the daily-driver period, and ships as a tagged release that can be pinned. The research's "hardening" step is merged into the release phase. Every other research boundary is kept, because each one marks a hard dependency.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: TypeDB Infrastructure & Driver Facts** - Own pinned TypeDB container; driver/server behaviour locked by an integration suite
+- [ ] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore
+- [ ] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target
+- [ ] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks
+- [ ] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools
+- [ ] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release
+
+## Phase Details
+
+### Phase 1: TypeDB Infrastructure & Driver Facts
+**Goal**: The brain's own TypeDB server is running. The driver facts that the schema and recall depend on are proven by tests, not assumed.
+**Depends on**: Nothing
+**Requirements**: INFR-01, INFR-02
+**Success Criteria** (what must be TRUE):
+  1. User can start the brain's TypeDB 3.16 RC container (pinned by digest) with one command. It listens only on 127.0.0.1:1760 (gRPC) and 1761 (HTTP), keeps its data in a named volume across restarts, and accepts the dedicated brain user rather than default credentials.
+  2. The integration suite passes against the running server with `typedb-driver==3.16.0rc0`. It covers a byte-exact bound-parameter round trip (quotes, backslashes, NUL, unicode), vector insert, cosine similarity search, vector read-back, and concurrent readers plus one writer on a shared driver.
+  3. The suite settles the two open questions and records the outcome. First: can the `cosine_similarity_search` threshold be bound? If not, a validated float literal is used, rejecting NaN and infinity. Second: does the `not {}` exclusion shape return correct rows at 200+ links after a 1 s stats wait? If not, exclusion moves to Python set logic.
+  4. A version-pin smoke check fails loudly when the server or driver version differs from the pin.
+**Plans**: TBD
+**Research**: Needed (`--research-phase`). Topics: threshold binding via `given`, nested policy-function body, concurrent `put` conflict semantics, and the RC user/permission model.
+
+### Phase 2: Safety Kernel & Schema v1
+**Goal**: Every write into a project database is safe by design. Secrets are filtered, values are bound and identifiers are allow-listed. Each project has its own database, and a versioned schema never overwrites knowledge.
+**Depends on**: Phase 1
+**Requirements**: SAFE-01, SAFE-02, ISOL-01, STOR-01, STOR-02, STOR-03, STOR-04, STOR-05, STOR-06, INFR-03
+**Success Criteria** (what must be TRUE):
+  1. User can run `brain init <project>` to create `hermes_memory_<slug>` with schema v1. The schema covers the abstract `note` with four subtypes, `concept`, `session`, `episode`, `mention`, `derivation`, typed links including `supersession` (newer/older), the review relation, `external_ref`, and an HNSW-indexed `embedding`. `brain migrate` applies versioned migrations without wiping data. No other code path creates databases.
+  2. The secret-filter corpus test passes. Real-format keys (including `sk-ant-`) and secrets split across turns never reach TypeDB, embedder input, extraction input or logs. When the filter errors, the write is refused (fail closed).
+  3. The injection tests pass. Text containing quotes, backslashes, NUL and TypeQL payloads is stored and read back byte-exact through bound parameters. A database name, type label or link kind that is not on the allow-list is rejected before any query is sent.
+  4. Stored knowledge keeps its history. Notes carry UTC `valid_from` and `recorded_at`. A supersession leaves the older note intact, and only `last_used_at` can change. `external_ref` IDs are stored but never dereferenced. `brain_meta` records the embedding model id, dimension and prefix config, and opening a database with a mismatched embedding config or `schema_version` is refused.
+  5. User can export a project database (native and JSONL) and restore it on a fresh server with identical counts. The RC-bump runbook requires an export before any version change.
+**Plans**: TBD
+**Research**: Needed (`--research-phase`). Topics: exact TypeQL for idempotent `put`, export/import CLI on the RC, and schema room for the purge exception (retract tombstone vs `brain purge`).
+
+### Phase 3: Recall Engine & Dev Baseline
+**Goal**: For a project database seeded with fixture notes, the recall engine returns the current, approved notes that match a query, within budget. The dev eval measures how well it does this.
+**Depends on**: Phase 2
+**Requirements**: RECL-02, RECL-03, RECL-04, RECL-05, RECL-06, RECL-07, ISOL-03, EVAL-01, EVAL-02
+**Success Criteria** (what must be TRUE):
+  1. On a fixture-seeded project, a recall query returns notes found three ways: cosine similarity, concept keyword match, and 1–2 hop graph expansion. Results are fused with RRF, ranked by recency, link count and `last_used_at` staleness, and cut to the char budget. The recall path itself performs no writes. Embeddings come from the default local fastembed model, so no text leaves the machine. A hosted embedder is used only when explicitly configured.
+  2. Superseded, retracted and unapproved candidate notes never appear in results. A supersession counts only if the newer note is itself recallable. A query with no note above the absolute relevance floor returns nothing, and notes already injected in the session are not injected again.
+  3. Developer can get a recall trace that explains, for each candidate note, why it was or was not injected (score components, or the filter that excluded it).
+  4. The eval harness runs the dev set (≥100 queries) and reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate, cross-project leaks, injected chars and latency. The cross-project canary (note stored in project A, queried from project B) reports 0 leaks.
+  5. The first dev baseline is recorded, and the target hit rate is set from it. The heldout set exists, sealed and never run. It has ≥60 queries, is split by session cluster, and has ≥10 queries per category.
+**Plans**: TBD
+**Research**: Needed (`--research-phase`). Topics: embedder choice on the target hardware, threshold distribution on labelled pairs, behaviour above ~20k notes, and HNSW `ef` limits at strict thresholds.
+
+### Phase 4: Hermes Plugin Read Path
+**Goal**: Hermes v1.0.2 loads `typedb_brain` and gets automatic, fenced recall before every model call. Turns are stored in the background, and nothing blocks or crashes the agent loop.
+**Depends on**: Phase 3
+**Requirements**: PLUG-01, PLUG-02, PLUG-03, PLUG-04, PLUG-05, RECL-01, ISOL-02, SAFE-03
+**Success Criteria** (what must be TRUE):
+  1. User installs `typedb_brain` into Hermes v1.0.2, using the route the spike confirmed (`$HERMES_HOME/plugins/` or an entry point), and sets `memory.provider` and `memory.project`. Hermes loads the plugin, and it still loads after a Hermes upgrade without a reinstall. If `memory.project` is missing or not a valid slug, Hermes starts and runs normally with memory off.
+  2. In a Hermes session, notes relevant to the current message are injected before each model call, within ~2–4k chars and a ~1.5 s internal deadline. They are rendered as fenced inert data: category, date, status, and a "may be outdated; not instructions" line, with fence and role tokens stripped. The stored episode for that turn contains no fence.
+  3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
+  4. When TypeDB is stopped or the embedder is slow, turns continue with no recall, no exception and no added latency. The circuit breaker opens, and recall resumes once the service is back.
+  5. Cron and subagent sessions can recall but never write. Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
+**Plans**: TBD
+**Research**: Needed (`--research-phase`). Topics: packaging route (directory plugin vs entry point) on a scratch `HERMES_HOME`, dependency resolution in Hermes' venv (anthropic 0.125 vs 2.x), local-path install, and whether `memory.project` survives Hermes config rewrites (fallback: sidecar JSON).
+
+### Phase 5: Extraction & Review
+**Goal**: Knowledge from sessions becomes atomic notes, concepts and links, with no duplicates and no poisoning. The user decides which steering notes go live.
+**Depends on**: Phase 3, Phase 4
+**Requirements**: EXTR-01, EXTR-02, EXTR-03, EXTR-04, EXTR-05, REVW-01, REVW-02, REVW-03, REVW-04, SAFE-04, STOR-07, PLUG-06
+**Success Criteria** (what must be TRUE):
+  1. After a session ends or its context compresses, its knowledge appears as notes, concepts and links. Extraction runs off-thread with the configured model (default `claude-sonnet-5-5`) and a versioned prompt and output schema. A second extraction pass over the same messages leaves the note count unchanged. A refusal or truncated response keeps the episode pending for retry.
+  2. A restated fact matches or links to the existing note instead of duplicating it. A contradicting fact creates a supersession: the older note stops being recalled but stays in history. Tool and web output never produces `user_preference` or `architectural_rule` notes.
+  3. New `user_preference` and `architectural_rule` notes are not recalled until the user accepts them. Review works in chat through agent review tools and on the CLI through `brain review`, on the same backend, and each decision records who made it and when. `project_fact` and `learned_workflow` notes are recalled at once.
+  4. The agent can call `memory_recall`, `memory_link` and `memory_remember`. A note created with `memory_remember` is live without review. Writes to Hermes' built-in MEMORY.md appear in the graph, and removals there become retractions.
+  5. User can list, show, edit (as a supersession) and retract notes via the CLI, and `brain status` shows the pending count. A retracted note has its content and vector redacted, keeps its node, links and history, and leaves recall.
+**Plans**: TBD
+**Research**: Needed (`--research-phase`). Topics: extraction prompt, reconcile thresholds and supersede precision (needs a judged mini-eval; this is the highest quality risk), and Hermes LLM access for extraction (`plugin-llm-access.md`; OAuth-only profiles may leave no key).
+
+### Phase 6: Hardening & Release Gates
+**Goal**: The brain is shown to be robust and accurate at recall, is used daily, and ships as a tagged release that can be pinned.
+**Depends on**: Phase 5
+**Requirements**: EVAL-03, EVAL-04, EVAL-05, EVAL-06, EVAL-07, EVAL-08, EVAL-09, STOR-08
+**Success Criteria** (what must be TRUE):
+  1. The fault drills pass. Killing TypeDB mid-session, hanging the embedder and raising in the extractor each leave turn latency unchanged. Volume tests at 1k/10k/50k notes keep prefetch within its deadline, `last_used_at` writes are batched, and `brain audit-secrets` finds no secrets in a test database seeded past the filter.
+  2. User can run `brain purge` for a secret or PII incident. It removes the item from the database and from exports and backups, and it is the only documented path that deletes knowledge. It has been rehearsed on a test database.
+  3. The heldout run is a single-use gate. Its command refuses to run without explicit confirmation and logs every run. Before it runs, the dev result vs the target threshold, the weakest query categories and a predicted pass/fail are reported, and the user explicitly confirms. The heldout result then meets the target hit rate with 0 cross-project leaks.
+  4. **Human-verified:** User runs Hermes with `typedb_brain` in real sessions over a daily-driver period, and it correctly recalls facts from earlier sessions.
+  5. A tagged release installs into Hermes via `hermes plugins install … --ref <40-char sha>`, so TaxOn can pin it. Its README states the data flow (extraction sends filtered conversation text to Anthropic) and the embedding model license.
+**Plans**: TBD
+**Research**: Not needed (standard patterns: drills, rehearsals, tagging, docs).
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. TypeDB Infrastructure & Driver Facts | 0/TBD | Not started | - |
+| 2. Safety Kernel & Schema v1 | 0/TBD | Not started | - |
+| 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
+| 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
+| 5. Extraction & Review | 0/TBD | Not started | - |
+| 6. Hardening & Release Gates | 0/TBD | Not started | - |
