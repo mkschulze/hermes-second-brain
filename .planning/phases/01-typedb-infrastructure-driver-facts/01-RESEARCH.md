@@ -544,23 +544,27 @@ Plain `threading.Thread` is fine in tests; Phase 4's Hermes code must use `spawn
 | A6 | NUL should be **stripped** (vs rejected) at the boundary | F2, Open Question 2 | Medium: silent content change vs a hard error on rare input; needs the user's decision |
 | A7 | All three SUS-flagged packages are legitimate | Package Legitimacy Audit | Low: seam reasons are `too-new`/`unknown-downloads`; human-verify checkpoint is still required by protocol |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Does the plan accept the weakened shape of "byte-exact including NUL"?**
    - What we know: NUL is truncated silently by the driver (F2); everything else is byte-exact.
    - What's unclear: success criterion 2 literally lists NUL among byte-exact round trips.
    - Recommendation: record in `docs/driver-facts.md` that NUL is not bindable; the boundary helper strips NUL from free text (`content`) and rejects it in identifiers/keys; the suite asserts truncation (so an upstream fix shows up) and asserts the helper's behaviour. Needs the user's confirmation (strip vs reject).
+   - **RESOLVED:** 01-CONTEXT.md, Decided autonomously [Safety] NUL — strip from free text, reject in @key values, tests pin truncation. ROADMAP criterion 2 amended.
 
 2. **Where does `brain-up` live and does it write `.env`?**
    - What we know: CONTEXT fixes `.env` + `.env.example` and "init script rotates the default admin password on first start".
    - What's unclear: whether the script may generate passwords and create `.env` itself.
    - Recommendation: yes, generate with `secrets.token_urlsafe(32)`, write `.env` with mode `0600` only if missing, never echo values.
+   - **RESOLVED:** 01-CONTEXT.md, Decided autonomously [Credentials] Who creates .env — as recommended.
 
 3. **Should the suite include the #8063 crash shape anywhere?**
    - Recommendation: no. Document it; if an RC bump needs a re-check, do it by hand against a throwaway container on a free port, as done in this research.
+   - **RESOLVED:** as recommended; #8063 shape never in tests/ or src/ (01-03 grep check); #8061 only as strict-xfail canary.
 
 4. **Default `uv run pytest` behaviour.**
    - Recommendation: `addopts = "-m 'not integration'"` so unit tests run without Docker, and document `uv run --env-file .env pytest -m integration` as the integration command. Integration tests fail, not skip, when the server is unreachable.
+   - **RESOLVED:** 01-CONTEXT.md, Decided autonomously [Tests] Integration tests when server unreachable — as recommended.
 
 ## Environment Availability
 

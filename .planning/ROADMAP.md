@@ -31,7 +31,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 **Requirements**: INFR-01, INFR-02
 **Success Criteria** (what must be TRUE):
   1. User can start the brain's TypeDB 3.16 RC container (pinned by digest) with one command. It listens only on 127.0.0.1:1760 (gRPC) and 1761 (HTTP), keeps its data in a named volume across restarts, and accepts the dedicated brain user rather than default credentials.
-  2. The integration suite passes against the running server with `typedb-driver==3.16.0rc0`. It covers a byte-exact bound-parameter round trip (quotes, backslashes, NUL, unicode), vector insert, cosine similarity search, vector read-back, and concurrent readers plus one writer on a shared driver.
+  2. The integration suite passes against the running server with `typedb-driver==3.16.0rc0`. It covers a byte-exact bound-parameter round trip (quotes, backslashes, unicode; NUL is truncated by the driver, so it is stripped from text, rejected in keys and pinned by a test — see docs/driver-facts.md), vector insert, cosine similarity search, vector read-back, and concurrent readers plus one writer on a shared driver.
   3. The suite settles the two open questions and records the outcome. First: can the `cosine_similarity_search` threshold be bound? If not, a validated float literal is used, rejecting NaN and infinity. Second: does the `not {}` exclusion shape return correct rows at 200+ links after a 1 s stats wait? If not, exclusion moves to Python set logic.
   4. A version-pin smoke check fails loudly when the server or driver version differs from the pin.
 **Plans**: 3 plans
