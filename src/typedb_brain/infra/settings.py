@@ -9,8 +9,19 @@ from typedb.driver import Credentials, DriverOptions, DriverTlsConfig, TypeDB
 _VARS = ("TYPEDB_BRAIN_ADDRESS", "TYPEDB_BRAIN_USERNAME", "TYPEDB_BRAIN_PASSWORD")
 
 
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
 class SettingsError(ValueError):
     pass
+
+
+def _host(address: str) -> str:
+    if address.startswith("["):  # [::1]:1760
+        return address[1:].partition("]")[0]
+    if address.count(":") > 1:  # bare IPv6
+        return address
+    return address.partition(":")[0]
 
 
 @dataclass(frozen=True)
@@ -24,6 +35,12 @@ class Settings:
         missing = [v for v in _VARS if not env.get(v)]
         if missing:
             raise SettingsError("missing settings: " + ", ".join(missing))
+        address = env["TYPEDB_BRAIN_ADDRESS"]
+        if _host(address) not in _LOOPBACK:
+            raise SettingsError(
+                f"TYPEDB_BRAIN_ADDRESS host {_host(address)!r} is not loopback; "
+                "TLS is disabled, so credentials would travel in plaintext"
+            )
         return cls(*(env[v] for v in _VARS))
 
 

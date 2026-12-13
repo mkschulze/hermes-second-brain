@@ -77,3 +77,27 @@ def test_settings_from_env_names_missing_variables():
         "TYPEDB_BRAIN_PASSWORD",
     ):
         assert name in str(exc.value)
+
+
+def _env(address):
+    return {
+        "TYPEDB_BRAIN_ADDRESS": address,
+        "TYPEDB_BRAIN_USERNAME": "brain",
+        "TYPEDB_BRAIN_PASSWORD": "p" * 40,
+    }
+
+
+@pytest.mark.parametrize(
+    "address", ["127.0.0.1:1760", "localhost:1760", "[::1]:1760", "::1", "localhost"]
+)
+def test_settings_accepts_loopback_addresses(address):
+    assert Settings.from_env(_env(address)).address == address
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["10.0.0.5:1760", "example.com:1760", "0.0.0.0:1760", "127.0.0.1.evil.com"],
+)
+def test_settings_rejects_non_loopback_address(address):
+    with pytest.raises(SettingsError, match="not loopback"):
+        Settings.from_env(_env(address))
