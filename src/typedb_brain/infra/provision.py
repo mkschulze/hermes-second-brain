@@ -5,10 +5,12 @@ import secrets
 import stat
 import sys
 import time
+from importlib.metadata import version as dist_version
 from pathlib import Path
 
 from typedb.driver import TypeDBDriverException
 
+from typedb_brain.infra import pins
 from typedb_brain.infra.settings import Settings, SettingsError, connect
 
 _DEFAULT_ADMIN_PASSWORD = "password"
@@ -125,13 +127,26 @@ def main() -> int:
             settings.username,
             settings.password,
         )
+        driver = connect(settings)
+        try:
+            pins.check_live(pins.load(Path("versions.toml")), driver)
+            sv = driver.server_version()
+        finally:
+            driver.close()
     except (ProvisionError, SettingsError) as e:
         print(f"brain-up: {e}", file=sys.stderr)
+        return 1
+    except pins.PinMismatch as e:
+        print(f"brain-up: version pin mismatch: {e}", file=sys.stderr)
         return 1
     if created:
         print(".env created (mode 600)")
     for line in lines:
         print(line)
+    print(
+        f"server {sv.distribution} {sv.version} and driver "
+        f"{dist_version('typedb-driver')} match versions.toml"
+    )
     return 0
 
 

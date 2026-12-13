@@ -1,0 +1,10 @@
+# the one place pins live; docker-compose.yml and pyproject.toml must agree (tests/unit/test_infra.py)
+[server]
+image = "typedb/typedb:3.16.0-rc1"
+digest = "sha256:48bfd0d2b1be8c516c566b5fc49033c8973495d1a6942b1bb4b93bb0fe4adae7"
+distribution = "TypeDB CE"
+version = "3.16.0-rc1"
+
+[driver]
+distribution = "typedb-driver"
+version = "3.16.0rc0"
