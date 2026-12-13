@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+docker compose up -d --wait
+echo "brain-up: TypeDB ready on 127.0.0.1:1760 (gRPC) / 127.0.0.1:1761 (HTTP)"
