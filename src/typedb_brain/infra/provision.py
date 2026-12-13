@@ -10,8 +10,8 @@ from pathlib import Path
 
 from typedb.driver import TypeDBDriverException
 
-from typedb_brain.infra import pins
-from typedb_brain.infra.settings import Settings, SettingsError, connect
+from . import pins
+from .settings import Settings, SettingsError, connect
 
 _DEFAULT_ADMIN_PASSWORD = "password"
 _MIN_PASSWORD_LEN = 16
