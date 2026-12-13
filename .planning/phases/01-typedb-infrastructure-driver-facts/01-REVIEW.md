@@ -30,13 +30,13 @@ files_reviewed_list:
   - tests/unit/test_relative_imports.py
 findings:
   critical: 0
-  warning: 3
-  info: 6
-  total: 9
+  warning: 1
+  info: 4
+  total: 5
 status: issues_found
 ---
 
-# Phase 1: Code Review Report
+# Phase 1: Code Review Report (re-review after WR-01..WR-03 fixes)
 
 **Reviewed:** 2026-12-14
 **Depth:** standard
@@ -45,98 +45,70 @@ status: issues_found
 
 ## Summary
 
-Reviewed the Phase 1 infrastructure, boundary helper, provisioning, and test suite. `uv run pytest` passes (54 passed, 49 deselected), `ruff check` and `ruff format --check` are clean. I did not run the integration suite; the integration findings below are from reading the code.
+I re-read the three fix commits (917dcd9, 67cdf44, cc06863) and the files around them. I ran `uv run pytest` (73 passed, 49 deselected) and `ruff check` (clean). I did not run the integration suite. The necessity pass was not performed: I did not load `necessity-review.md`, so there are no `necessity:` findings.
 
-No Critical issues. The security-relevant pieces hold up. Passwords are generated with `secrets.token_urlsafe`. `.env` is created `O_EXCL` with mode 0600. `.env` is gitignored. Settings hides the password in `repr`. Ports are loopback-only and the compose test pins that. All data goes through `given_rows`, and the one query-text value (the threshold) is validated.
+**Fix verification**
+- **WR-01 (loopback check): holds.** `_host` handles `host:port`, `[::1]:port`, bare `::1`, and a bare hostname. I traced `127.0.0.1.evil.com`, `evil.com:1760@127.0.0.1`, `http://127.0.0.1:1760`, `127.0.0.1,evil.com:1760` and `0.0.0.0`. All are rejected, and malformed input fails closed. The check runs only in `Settings.from_env`. That limit is deliberate and is listed as IN-02.
+- **WR-02 (error handling): holds.**
+  - `TypeDBDriverException` and `OSError` are now reported without a traceback.
+  - The pre-rotation admin driver is closed in `finally`.
+  - The `except` order is safe, because `PinMismatch` and `ProvisionError` do not subclass the earlier types.
+  - Two exception types still escape (see IN-01).
+- **WR-03 (`read_env_file`): mostly holds, with one remaining gap.**
+  - I fed uv's real `--env-file` loader a scratch file with `#` inside a value, backtick, `;`, `=`, `!`, `()`, `{}`, `~`, `%`, a non-ASCII character, a BOM and an empty value. It read each of them exactly as `read_env_file` does, so the rejected set is not over-broad for the characters that matter.
+  - The docstring says "anything dotenv would read differently is rejected", but that is not fully true. Duplicate keys resolve differently (WR-01).
+  - The generated `.env` passes the parser.
 
-The defects are in the edges of provisioning and connection handling:
-- the plaintext-credential posture is not enforced in code;
-- `.env` parsing differs from what `uv --env-file` does, so tests and provisioning can disagree on the password;
-- `brain-up` dumps a traceback on common failures.
-
-The necessity pass was not performed. I did not load `necessity-review.md`, so there are no `necessity:` findings.
+No Critical issues. The fixes introduced no regressions.
 
 ## Warnings
 
-### WR-01: TLS is disabled for any address, so credentials (including the default admin password) can go out in plaintext
+### WR-01: duplicate keys in `.env` are read differently by `read_env_file` and by `uv run --env-file`
 
-**File:** `src/typedb_brain/infra/settings.py:30-36` (also `src/typedb_brain/infra/provision.py:55-68`)
-**Issue:** The comment says "TLS is off because the ports are bound to 127.0.0.1 only", but nothing enforces it. `TYPEDB_BRAIN_ADDRESS` is read from the environment or `.env` and passed straight to `DriverTlsConfig.disabled()`. If it points at any non-loopback host, which is plausible for a later TaxOn deployment or a typo, every connection sends the brain password unencrypted. `provision` also sends the well-known `admin`/`password` pair to that address first. This breaks the project's "loopback-only" rule, and the safety lives in a comment instead of in code.
-**Fix:** Reject a non-loopback host in `Settings.from_env`, or in `connect` unless an explicit opt-in is set.
+**File:** `src/typedb_brain/infra/provision.py:49-63`
+**Issue:** `read_env_file` assigns `env[key] = value`, so the last duplicate wins. I ran uv's loader on a scratch file containing `A=first` then `A=second`: it gave `first`. This is the same failure mode WR-03 was meant to close, and a hand-edit makes it likely. For example, a user appends `TYPEDB_BRAIN_PASSWORD=...` to an existing `.env`. `brain-up` then syncs the brain user to the later password, while `uv run --env-file .env pytest -m integration` (the documented test path) and later consumers that read via dotenv use the earlier one. The result is `Invalid credential` with a valid-looking file. The docstring's claim of full dotenv parity is wrong.
+**Fix:** Reject duplicates, which is the fail-closed behavior the rest of the function uses. Add a parametrized case to the existing unit test.
 ```python
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-
-host = address.rsplit(":", 1)[0].strip("[]")
-if host not in _LOOPBACK:
-    raise SettingsError(f"TYPEDB_BRAIN_ADDRESS host {host!r} is not loopback; TLS is disabled")
+if key in env:
+    raise ProvisionError(f"{path} line {n}: duplicate key {key}")
+env[key] = value
 ```
-Add a unit test for it.
-
-### WR-02: `brain-up` shows a raw traceback for ordinary failures; the error handling covers only two exception types
-
-**File:** `src/typedb_brain/infra/provision.py:116-141`
-**Issue:** `main()` catches `ProvisionError`, `SettingsError` and `PinMismatch`. Several other failures escape and print a Python traceback under `set -e`:
-- `driver.users.get(...).update_password(...)` and `driver.users.create(...)` raise `TypeDBDriverException` (for example on a server-side password policy or a permission error).
-- `connect(settings)` at line 130 raises `TypeDBDriverException`.
-- `pins.load(Path("versions.toml"))` raises `FileNotFoundError` when the cwd is wrong (see IN-03).
-- `ensure_env_file` raises `OSError` (unwritable directory).
-
-On a failure at line 93, the pre-rotation admin driver is also never closed; the `try/finally` starts only at line 99.
-**Fix:** Catch `(TypeDBDriverException, OSError)` in `main()` and print `brain-up: <type>: <msg>` with exit code 1. Wrap line 93 in `try/finally: driver.close()`.
-
-### WR-03: `read_env_file` parses `.env` differently from `uv run --env-file`, so provisioning and the tests can use different passwords
-
-**File:** `src/typedb_brain/infra/provision.py:45-52` (consumers: `tests/conftest.py:64`, `provision.py:121`)
-**Issue:** The project documents `uv run --env-file .env pytest -m integration` as the primary way to run tests. That path uses dotenv semantics: quotes are stripped, `export KEY=...` is accepted, and whitespace around `=` is trimmed. `read_env_file` does only `strip()` and `partition("=")`. A hand-edited entry such as `TYPEDB_BRAIN_PASSWORD="abc..."` or `KEY = value` is therefore provisioned onto the server with the quote characters or a wrong key. The tests and the later plugin, which read through dotenv, then use the unquoted value and get `Invalid credential`. A line with no `=` produces a junk key with an empty value. The generated `.env` (`token_urlsafe`) is unaffected, so this only bites hand edits, but it fails confusingly and can lock the brain user out until the file is fixed.
-**Fix:** Use a real dotenv parser, or reject any value containing `"`, `'` or surrounding whitespace, and any non-comment line without `=`, with a clear `ProvisionError`.
 
 ## Info
 
-### IN-01: Provisioning has a first-start window where the server runs with `admin`/`password`
+### IN-01: `brain-up` can still print a traceback for decode and TOML errors
 
-**File:** `docker-compose.yml:3-14`, `src/typedb_brain/infra/provision.py:91-95`
-**Issue:** The container is healthy and listening on loopback with the default admin password until `provision` rotates it. `restart: unless-stopped` means a recreated container with a fresh volume repeats this until someone runs `brain-up`. Loopback-only limits the exposure to local processes, so this is low risk, but it should be documented in `docs/driver-facts.md` rather than implied.
-**Fix:** Document it. Nothing else is needed for a single-user machine.
+**File:** `src/typedb_brain/infra/provision.py:52,145-157`; `src/typedb_brain/infra/pins.py:14`
+**Issue:** WR-02 added `OSError`, but two `ValueError` subclasses still escape `main()`:
+- `UnicodeDecodeError` from `path.read_text()` on a non-UTF-8 `.env`. A BOM-prefixed UTF-16 file saved by a Windows editor is a plausible cause.
+- `tomllib.TOMLDecodeError` from `pins.load` on a hand-edited `versions.toml`.
 
-### IN-02: `_login` classifies auth failure by matching English text in the exception
+Both print a raw traceback under `set -e`.
+**Fix:** Catch `ValueError` in the second `except` clause with `OSError`, or convert it to `ProvisionError` inside `read_env_file`.
 
-**File:** `src/typedb_brain/infra/provision.py:61-63`
-**Issue:** `"Invalid credential" in str(e)` is the only thing separating "wrong password, return None" from "unreachable, retry for 30 s". If an RC bump changes the wording, a bad password becomes a 30 s retry followed by a misleading "not reachable: run scripts/brain-up". `test_default_admin_credentials_rejected` would catch the change only when someone runs the integration suite.
-**Fix:** Match the stable error code instead (`CXN16`, already used in docs/driver-facts.md), for example `"CXN16" in str(e)`. Keep the text check as a fallback.
+### IN-02: the loopback guard lives only in `Settings.from_env`
 
-### IN-03: `provision.main()` uses cwd-relative paths
+**File:** `src/typedb_brain/infra/settings.py:28-44,47-53`; `src/typedb_brain/infra/provision.py:82`
+**Issue:** `Settings(...)`, `connect(...)` and `provision(address, ...)` accept any address, and `provision` sends the well-known `admin`/`password` pair to it. Today the only production caller of `provision` is `main()`, which goes through `from_env`, so this is a defense-in-depth gap, not a live hole. The fix report states it was left deliberate. It will matter when the plugin builds `Settings` directly. Moving the check to `Settings.__post_init__` would be the stronger fix, but `test_settings_repr_hides_password` constructs `Settings("a", ...)` and would need a loopback address.
+**Fix:** Move the check to `__post_init__` and update that test. Alternatively, add a one-line comment on `connect` naming the `from_env` precondition.
 
-**File:** `src/typedb_brain/infra/provision.py:117,132`
-**Issue:** `Path(".env")` and `Path("versions.toml")` resolve against the current directory. `scripts/brain-up` does `cd` to the repo root, so the supported path is fine. Running `python -m typedb_brain.infra.provision` from any other directory silently creates a new `.env` with fresh secrets there, then fails on `versions.toml`.
-**Fix:** Anchor both to the repo root, as `tests/conftest.py` does with `_ROOT`, or accept `--root`.
+### IN-03: a process environment variable overrides `.env` under `uv --env-file`, but not in `brain-up` or `--load-brain-env`
 
-### IN-04: `ensure_env_file` is not atomic
+**File:** `src/typedb_brain/infra/provision.py:134`; `tests/conftest.py:64`
+**Issue:** I checked `A=preset uv run --env-file f ...`: the shell value wins over the file. A stale exported `TYPEDB_BRAIN_PASSWORD` in the user's shell therefore makes `uv run --env-file .env pytest -m integration` fail while `brain-up` and `--load-brain-env` succeed. Failure is loud (`Invalid credential`), so this is a documentation matter.
+**Fix:** Note it next to the test hint in `scripts/brain-up` or `docs/driver-facts.md`.
 
-**File:** `src/typedb_brain/infra/provision.py:39-42`
-**Issue:** If the process dies, or the disk fills, between `os.open(..., O_EXCL)` and the completed write, an empty or partial 0600 `.env` remains. Later runs treat it as existing and never regenerate it. The user sees "missing settings" and has to delete the file by hand.
-**Fix:** Write to a temp file in the same directory with mode 0600, then `os.link` or `os.replace` it to `.env`. Alternatively, `unlink` the file on a write exception.
+### IN-04: new test and `main()` messaging nits
 
-### IN-05: `threshold_literal` accepts more than a float and can raise an unexpected exception type
-
-**File:** `src/typedb_brain/core/boundary.py:36-44`
-**Issue:** `float(x)` coerces `True`, `"0.5"` and `"nan"` (the last is then caught by `isfinite`). A huge `int` raises `OverflowError`, not the documented `ValueError`. The output stays a safe numeric literal in every case, so this is not an injection risk, but the boundary function is less strict than `bindable_text` and `bindable_key`, which type-check.
-**Fix:** `if not isinstance(x, (int, float)) or isinstance(x, bool): raise TypeError(...)` and catch `OverflowError`.
-
-### IN-06: Test-harness robustness nits
-
-**File:** `tests/conftest.py:64,73-80,89`; `tests/integration/test_transactions.py:60-66`
+**File:** `tests/unit/test_provision.py` (`test_main_reports_driver_and_os_errors_without_traceback`); `src/typedb_brain/infra/provision.py:158-159`
 **Issue:**
-- `--load-brain-env` with no `.env` raises a bare `FileNotFoundError` from `read_env_file`, not the `_START_HINT` failure the fixture gives for missing settings.
-- In `driver`, if `d.server_version()` raises, `d` is never closed.
-- `assert name.startswith(TEST_DB_PREFIX)` on line 89 is a tautology; the guard on line 94 is the real one, and its first operand is also always true.
-- `run_threads` uses non-daemon threads. If one hangs, the assertion fails but the interpreter still waits on the thread at exit.
-- The U+2028/U+2029 payload is written as invisible literal characters in the source (`test_boundary.py:19`, `test_bound_params.py:31`).
+- The test comment says the `OSError` comes from a missing `versions.toml`. In fact it comes from the patched `_login`, so the `versions.toml` path is never exercised and the comment misleads.
+- When `.env` was just created and a later step fails, `.env created (mode 600)` is never printed, because it is printed only on success. The user is not told a new file with new secrets exists.
+- Open from the previous review and unchanged in code: IN-02 (`"Invalid credential"` text match), IN-03 (cwd-relative `.env` and `versions.toml`), IN-04 (non-atomic `ensure_env_file`). None of these is a regression.
 
 **Fix:**
-- Catch `OSError` in the `settings` fixture and call `pytest.fail` with the hint.
-- Wrap the `server_version()` probe in `try/except` that closes `d` before failing.
-- Write the separator payload with explicit backslash-u escapes for U+2028 and U+2029.
-- Pass `daemon=True` to the worker threads.
+- Correct the test comment, or add a real case with `_login` patched to a good driver stub.
+- Print `.env created` before provisioning starts, or in a `finally`.
 
 ---
 
