@@ -33,6 +33,8 @@ The brain's own TypeDB 3.16 RC server runs in a pinned container on 127.0.0.1:17
 - [Tests] Q: "Integration tests when server unreachable" → Selected: "excluded from default pytest run (opt-in marker); when selected and server unreachable they error, not skip" — pytest config only
 - [Version pin] Q: "How to read versions" → Selected: "importlib.metadata.version('typedb-driver') and driver.server_version().version (typedb_driver.__version__ does not exist)" — corrects earlier decision, one test
 
+- [Repo & tooling] Q: "Import style inside src/typedb_brain" → Selected: "relative imports only inside the package (from .core import ...); a unit test fails on any absolute `typedb_brain` import inside src/typedb_brain — Phase 4 research verified Hermes loads src/typedb_brain/ as the plugin directory under a different module name" — convention plus one test, costly only if postponed
+
 ### Claude's Discretion
 - Exact integration-test file split and fixture design
 - How the init script creates the brain user and rotates the default admin password (depends on the RC's user/permission model, which phase research must verify)
