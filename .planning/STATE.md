@@ -1,5 +1,7 @@
 ---
 gsd_state_version: '1.0'
+milestone: v1.0
+milestone_name: Second Brain v1
 status: planning
 progress:
   total_phases: 6

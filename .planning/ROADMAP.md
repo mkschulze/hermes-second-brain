@@ -4,6 +4,10 @@
 
 The build follows the research order and its hard dependencies. First, the brain's own TypeDB 3.16 RC server runs, and the driver behaviour that everything else relies on is checked by tests: binding, vectors and query shapes. Second, the write boundary is made safe and isolated, and schema v1 is fixed. Third, recall is built and measured on fixture data, so the dev baseline sets the hit-rate target before any LLM noise enters. Fourth, recall is connected to Hermes as a MemoryProvider. Fifth, extraction, dedup, supersede and review fill memory with curated knowledge. Last, the brain is hardened, passes the single-use heldout gate and the daily-driver period, and ships as a tagged release that can be pinned. The research's "hardening" step is merged into the release phase. Every other research boundary is kept, because each one marks a hard dependency.
 
+## Milestones
+
+- 🚧 **v1.0** Second Brain v1
+
 ## Phases
 
 **Phase Numbering:**
