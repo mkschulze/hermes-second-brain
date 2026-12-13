@@ -1,0 +1,134 @@
+# Hermes Second Brain (`typedb_brain`)
+
+## What This Is
+
+Long-term agent memory for Hermes Agent (Nous Research), stored as a linked knowledge graph in TypeDB and shipped as a Hermes MemoryProvider plugin (`typedb_brain`). It keeps small atomic notes, concepts, typed links between notes, provenance per session, and full history (bitemporal, never overwritten), and recalls relevant notes automatically before each model call using vector similarity plus graph expansion. Generic Hermes memory for the user's own projects, one isolated memory per project; TaxOn is the first consumer via a pinned release.
+
+## Core Value
+
+Before every model call, Hermes gets the right prior knowledge for the current project — current, approved, and never leaked from another project or containing a secret.
+
+## Requirements
+
+### Validated
+
+(None yet — ship to validate)
+
+### Active
+
+**Storage & schema**
+- [ ] TypeDB 3.16 (RC, pinned) schema: `note` with four subtypes (`user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`), `concept`, `episode`, typed note links, `mention`, `derivation`
+- [ ] Bitemporal attributes: `valid_from` (when true) and `recorded_at` (when learned); `last_used_at` for stale ranking
+- [ ] Never delete knowledge: contradiction adds a `supersedes` link; old note stays, superseded notes are excluded from recall
+- [ ] Vector attribute (`vector(N, "float32") @index(hnsw:cosine)`) on notes; N set from the configured embedding model at database init
+- [ ] `external_ref` on notes to reference entities in external authoritative systems (e.g. the tax knowledge graph) by stable ID, without copying their content
+- [ ] Schema changes go through versioned migrations, never wipes
+
+**Project isolation**
+- [ ] Strict one TypeDB database per project (`hermes_memory_<project>`), including user preferences — nothing crosses projects
+- [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
+- [ ] Own TypeDB container (port 1750) and own TypeDB user; not the TaxOn databases, not through the TaxOn core
+
+**Plugin (Hermes MemoryProvider)**
+- [ ] Plugin under `plugins/memory/typedb_brain/` implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
+- [ ] `prefetch(query)`: hybrid recall — cosine similarity search + concept keyword match + 1–2 hop graph expansion; drops superseded notes and unapproved candidates; ranks by similarity, recency, link count, staleness; cut to ~2–4k chars
+- [ ] `sync_turn`: secret filter first, then store raw turn as `episode`; never blocks the agent loop (`spawn_context_thread`)
+- [ ] `on_pre_compress` / `on_session_end`: LLM extraction of notes, concepts, links, with dedup before writing (exact normalised match, then near-match → link to existing note)
+- [ ] `on_memory_write`: mirror built-in MEMORY.md writes into the graph
+- [ ] Agent tools: `memory_recall(query)`, `memory_link(a, b, kind)`, review tools for candidates
+- [ ] Degrades gracefully: TypeDB down → no recall, no crash, no blocked turn
+
+**Review step (hybrid by category)**
+- [ ] `user_preference` and `architectural_rule` notes start as candidates; recall ignores them until the user accepts
+- [ ] `project_fact` and `learned_workflow` go live immediately
+- [ ] Review possible both in chat (agent tools) and via CLI (e.g. `brain review`), same backend; acceptance recorded (who, when)
+
+**Embeddings & extraction**
+- [ ] Embedding provider configurable; default is a local model (text stays on the machine); hosted API opt-in
+- [ ] Extraction model configurable; default Sonnet 5.5
+- [ ] Extraction prompt and output schema versioned
+
+**Safety**
+- [ ] Secrets never reach TypeDB (or a hosted embedding API): filtered in `sync_turn` before any write, with a test
+- [ ] All conversation strings escaped before entering TypeQL (driver has no bound parameters), with a test for quotes and backslashes
+
+**Quality bar & release**
+- [ ] Recall eval: dev set for tuning, heldout set run once as a single-use release gate (user confirms before each heldout run); target hit rate set after first dev baseline
+- [ ] Daily-driver: user runs Hermes with `typedb_brain` in real sessions and it recalls earlier-session facts correctly
+- [ ] Tagged release installable into Hermes' environment, pinnable by git tag/commit
+
+### Out of Scope
+
+- Obsidian export/sync — TypeDB Studio covers browsing and graph view; no second store to maintain
+- Markdown as store of record, grep recall — weaker than graph + vector; reference repos showed the limits
+- Cron jobs that delete or archive memory — conflicts with "never delete knowledge"
+- Tax knowledge graph as a memory/recall source — it is an operational, authoritative system; Hermes queries it through tools (MCP / TaxOn core), built on the TaxOn side; the brain only links to it by ID
+- Any write from the brain to the tax knowledge graph — curated system, no extraction writes
+- Cross-project memory, including shared user preferences — strict isolation chosen
+- Copying Hermes `USER.md` into the graph — Hermes keeps the stable profile itself
+- Use in TaxOn's gate path — recalled notes may shape agent output, never replace a core check or serve as evidence
+- MCP-only integration — a plugin gets lifecycle hooks (automatic recall/persist); MCP tools may be added later
+- External embedding service as default — privacy; available only as opt-in config
+
+## Context
+
+- Detailed concept and prior decisions in `HANDOFF.md` (2026-12-13).
+- Hermes plugin interface checked against Hermes docs via Context7, not yet against source (`agent/memory_provider.py`). Unchecked: whether Hermes loads memory plugins from outside its install (e.g. `~/.hermes/plugins/`); if not, Hermes upgrades need a reinstall of the plugin.
+- `memory.provider` is single-select in Hermes `config.yaml`.
+- TypeDB 3.16.0-rc0 (2026-12-02) introduced `vector(N, "float32")` with mandatory `@index(hnsw:cosine)` (usearch) and `cosine_similarity_search(attr, vec, threshold)` returning a similarity score; max length 65,535. 3.16.0-rc1 (2026-12-09) is the latest RC.
+- Reference repos reviewed (`moghalsaif/how-to-make-a-second-brain-with-hermes-and-obsidian`, `mistrysiddh/hermes-brain-template`): ideas taken — review step, four note categories, secret filter before write, dedup, stale ranking. Don't clone `hermes-brain-template` unchecked (tree lists archived session files).
+- TaxOn integration plan: TaxOn's Hermes profile template (plan 11-27) gets `memory.provider: typedb_brain`, `memory.project`, and connection values in the profile `.env`; memory off by default and off for comparison runs (golden-case parity with Claude Code). A later small TaxOn plan adds it as an option after the first brain release.
+- The user is building a comprehensive, operational tax knowledge graph (TaxOn); the brain references its entities via `external_ref` only.
+- Modeling and query work should use the `modeling` and `typeql` skills.
+
+## Constraints
+
+- **Tech stack**: TypeDB 3.16 RC, pinned — vectors only exist there; risk of syntax/storage change before GA, re-check on each RC bump
+- **Tech stack**: Python package, plugin under `plugins/memory/typedb_brain/` — Hermes plugin convention
+- **Dependency**: Hermes v1.0.2 (commit `750c82d`), installed in a local venv here — same pin as TaxOn 11-27, not blocked on it
+- **Infrastructure**: Own TypeDB container on port 1750 — avoids TaxOn 1733/1734, worktrees 1741/1742, Apex 1732
+- **Performance**: `prefetch` runs before every model call; `sync_turn` must never block the agent loop
+- **Security**: Secrets filtered before any storage or embedding; TypeQL strings escaped (no bound parameters in driver)
+- **Privacy**: Default embedding model is local
+- **Data**: Never delete knowledge; history kept bitemporally
+- **Isolation**: One database per project; memory disabled when `memory.project` is missing
+- **Process**: Heldout eval is a single-use gate — compare dev result to threshold, list weakest query categories, predict pass/fail, and wait for user confirmation before running
+
+## Key Decisions
+
+| Decision | Rationale | Outcome |
+|----------|-----------|---------|
+| MemoryProvider plugin, not MCP | Lifecycle hooks give automatic recall/persist; MCP only gives optional tools | — Pending |
+| Use TypeDB 3.16 RC vectors in v1, hybrid recall | Native HNSW cosine search removes need for an embedding sidecar; graph expansion adds context | — Pending |
+| Embedding provider configurable, local default | Privacy by default; quality upgrade available | — Pending |
+| Review step hybrid by category | `user_preference`/`architectural_rule` steer behaviour strongly → need approval; facts/workflows useful at once | — Pending |
+| Review via chat tools and CLI | Same backend, two front ends | — Pending |
+| Extraction model configurable, Sonnet 5.5 default | Cheaper; review step and supersedes catch mistakes | — Pending |
+| Strict DB per project, incl. preferences | No cross-project leakage | — Pending |
+| Explicit `memory.project` key, fail closed | Wrong-project routing would leak; cwd and profile names are unreliable | — Pending |
+| Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | — Pending |
+| Never delete knowledge; `supersedes` links | Keeps history, auditable | — Pending |
+| Hermes v1.0.2 / `750c82d` installed locally | Matches TaxOn pin; unblocks integration tests | — Pending |
+| TypeDB port 1750 | No clash with existing containers | — Pending |
+| No Obsidian | TypeDB Studio covers browsing | — Pending |
+| v1 done = recall quality bar (dev + heldout eval) + daily use + tagged release | "Operational" brain, measurable recall | — Pending |
+
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
+---
+*Last updated: 2026-12-13 after initialization*
