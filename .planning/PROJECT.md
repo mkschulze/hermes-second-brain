@@ -30,7 +30,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - [ ] Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP) and own TypeDB user; not the TaxOn databases, not through the TaxOn core
 
 **Plugin (Hermes MemoryProvider)**
-- [ ] Plugin under `plugins/memory/typedb_brain/` implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
+- [ ] Plugin under `plugins/memory/typedb_brain/` (thin wrapper over the `src/typedb_brain/` package, Phase 4) implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
 - [ ] `prefetch(query)`: hybrid recall — cosine similarity search + concept keyword match + 1–2 hop graph expansion; drops superseded notes and unapproved candidates; ranks by similarity, recency, link count, staleness; cut to ~2–4k chars
 - [ ] `sync_turn`: secret filter first, then store raw turn as `episode`; never blocks the agent loop (`spawn_context_thread`)
 - [ ] `on_pre_compress` / `on_session_end`: LLM extraction of notes, concepts, links, with dedup before writing (exact normalised match, then near-match → link to existing note)
@@ -50,7 +50,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 
 **Safety**
 - [ ] Secrets never reach TypeDB (or a hosted embedding API): filtered in `sync_turn` before any write, with a test
-- [ ] All conversation strings escaped before entering TypeQL (driver has no bound parameters), with a test for quotes and backslashes
+- [ ] All conversation strings bound via given_rows (verified on rc1; escaping only as a backstop; see docs/driver-facts.md), with a test for quotes and backslashes
 
 **Quality bar & release**
 - [ ] Recall eval: dev set for tuning, heldout set run once as a single-use release gate (user confirms before each heldout run); target hit rate set after first dev baseline
@@ -84,11 +84,11 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 ## Constraints
 
 - **Tech stack**: TypeDB 3.16 RC, pinned — vectors only exist there; risk of syntax/storage change before GA, re-check on each RC bump
-- **Tech stack**: Python package, plugin under `plugins/memory/typedb_brain/` — Hermes plugin convention
+- **Tech stack**: Python package `src/typedb_brain/`; Hermes plugin as thin wrapper (Phase 4)
 - **Dependency**: Hermes v1.0.2 (commit `750c82d`), installed in a local venv here — same pin as TaxOn 11-27, not blocked on it
 - **Infrastructure**: Own TypeDB container on 127.0.0.1:1760/1761 — 1750/1751 taken by steuerrecht-typedb; avoids taxon 1734/1740, Apex 1732
 - **Performance**: `prefetch` runs before every model call; `sync_turn` must never block the agent loop
-- **Security**: Secrets filtered before any storage or embedding; TypeQL strings escaped (no bound parameters in driver)
+- **Security**: Secrets filtered before any storage or embedding; values bound via given_rows, similarity threshold and limit only as validated literals (docs/driver-facts.md)
 - **Privacy**: Default embedding model is local
 - **Data**: Never delete knowledge; history kept bitemporally
 - **Isolation**: One database per project; memory disabled when `memory.project` is missing
