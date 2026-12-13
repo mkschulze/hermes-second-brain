@@ -49,13 +49,19 @@ def test_read_env_file_skips_comments_and_splits_on_first_equals(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("username", "admin_password"),
-    [("admin", "x" * 40), ("brain", "password")],
+    ("username", "admin_password", "password"),
+    [
+        ("admin", "x" * 40, "p" * 40),
+        ("brain", "password", "p" * 40),
+        ("brain", "", "p" * 40),
+        ("brain", "x" * 15, "p" * 40),
+        ("brain", "x" * 40, ""),
+    ],
 )
-def test_provision_guards_run_before_any_connect(username, admin_password):
+def test_provision_guards_run_before_any_connect(username, admin_password, password):
     # address 127.0.0.1:1 is unreachable: reaching connect would take 30 s of retries
     with pytest.raises(ProvisionError, match="must not be"):
-        provision("127.0.0.1:1", admin_password, username, "p" * 40)
+        provision("127.0.0.1:1", admin_password, username, password)
 
 
 def test_settings_repr_hides_password():

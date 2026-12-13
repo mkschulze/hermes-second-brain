@@ -12,6 +12,7 @@ from typedb.driver import TypeDBDriverException
 from typedb_brain.infra.settings import Settings, SettingsError, connect
 
 _DEFAULT_ADMIN_PASSWORD = "password"
+_MIN_PASSWORD_LEN = 16
 _RETRY_SECONDS = 30
 
 
@@ -75,6 +76,15 @@ def provision(
         raise ProvisionError(
             "TYPEDB_BRAIN_ADMIN_PASSWORD must not be the default password"
         )
+    # an empty or hand-shortened .env value must never become a server password
+    for var, value in (
+        ("TYPEDB_BRAIN_ADMIN_PASSWORD", admin_password),
+        ("TYPEDB_BRAIN_PASSWORD", password),
+    ):
+        if len(value) < _MIN_PASSWORD_LEN:
+            raise ProvisionError(
+                f"{var} must not be shorter than {_MIN_PASSWORD_LEN} characters"
+            )
     status = []
     driver = _login(address, "admin", _DEFAULT_ADMIN_PASSWORD)
     if driver is not None:
