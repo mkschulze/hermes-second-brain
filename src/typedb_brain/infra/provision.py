@@ -1,6 +1,7 @@
 """Idempotent first-start provisioning: .env, admin password rotation, brain user."""
 
 import os
+import re
 import secrets
 import stat
 import sys
@@ -42,13 +43,23 @@ def ensure_env_file(path: Path) -> bool:
     return True
 
 
+_UNSAFE_VALUE = re.compile(r"""["'\s$\\]""")
+
+
 def read_env_file(path: Path) -> dict[str, str]:
+    """Plain KEY=value lines only. Anything dotenv (uv --env-file) would read differently is rejected."""
     env = {}
-    for line in path.read_text().splitlines():
+    for n, line in enumerate(path.read_text().splitlines(), 1):
         line = line.strip()
-        if line and not line.startswith("#"):
-            key, _, value = line.partition("=")
-            env[key] = value
+        if not line or line.startswith("#"):
+            continue
+        key, eq, value = line.partition("=")
+        # errors name the line, never the value: it may be a secret
+        if not eq or not key.isidentifier() or _UNSAFE_VALUE.search(value):
+            raise ProvisionError(
+                f"{path} line {n}: expected KEY=value with no quotes, whitespace, $ or backslash"
+            )
+        env[key] = value
     return env
 
 

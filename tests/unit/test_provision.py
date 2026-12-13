@@ -145,3 +145,24 @@ def test_provision_closes_admin_driver_when_password_rotation_fails(monkeypatch)
     with pytest.raises(TypeDBDriverException):
         provision("127.0.0.1:1", "x" * 40, "brain", "p" * 40)
     assert d.closed
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "TYPEDB_BRAIN_PASSWORD",
+        'TYPEDB_BRAIN_PASSWORD="abc"',
+        "TYPEDB_BRAIN_PASSWORD='abc'",
+        "TYPEDB_BRAIN_PASSWORD = abc",
+        "TYPEDB_BRAIN_PASSWORD= abc",
+        "export TYPEDB_BRAIN_PASSWORD=abc",
+        "TYPEDB_BRAIN_PASSWORD=abc # note",
+        "TYPEDB_BRAIN_PASSWORD=a$b",
+    ],
+)
+def test_read_env_file_rejects_lines_dotenv_would_read_differently(tmp_path, line):
+    path = tmp_path / ".env"
+    path.write_text(f"OK=1\n{line}\n")
+    with pytest.raises(ProvisionError, match="line 2") as exc:
+        read_env_file(path)
+    assert "abc" not in str(exc.value) and "a$b" not in str(exc.value)
