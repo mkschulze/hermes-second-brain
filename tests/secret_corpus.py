@@ -125,7 +125,7 @@ SEPARATORS = {
     "zero-width": "\u200b",
     "concat": '" + "',
     "crlf": "\r\n",
-    "soft-hyphen": "­",
+    "soft-hyphen": chr(0xAD),
 }
 _SPLIT_KEYS = {
     "ant": ANT,
@@ -176,7 +176,7 @@ BENIGN: list[str] = [
     "an API key is required for this endpoint.",
 ]
 
-_HOMOGLYPH_KEY = "sk－ant-api03-" + drawd(URLSAFE, 93) + "AA"
+_HOMOGLYPH_KEY = "sk" + chr(0xFF0D) + "ant-api03-" + drawd(URLSAFE, 93) + "AA"
 _LETTERS_ONLY_VOYAGE = "pa-" + draw(LETTERS, 43)
 _LETTERS_ONLY_OPENAI = "sk-" + draw(LETTERS, 48)
 _OPAQUE = draw(ALNUM, 40)

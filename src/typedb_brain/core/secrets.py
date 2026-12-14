@@ -3,13 +3,17 @@ passed SecretFilter.clean. Local layer first and primary, optional Hermes egress
 Fails closed: any error means FilterRefused and no text. Nothing in here logs, prints or puts input
 text into an exception.
 
+Credentials only (D-05): no personal-identifier patterns. Tighter matching (D-04): a suspected key
+body must contain a digit or a symbol (anything but an ASCII letter or hyphen), so hyphenated prose
+is not masked; the price is a documented list of accepted false negatives in tests/secret_corpus.py.
+
 Phase 3's embedder and Phase 5's extractor must call ensure_clean on their text arguments too.
 """
 
 import os
 import re
-from collections.abc import Callable, Iterable
-from typing import Self
+from collections.abc import Callable, Iterable, Sequence
+from typing import NamedTuple, Self
 
 from .boundary import bindable_text
 
@@ -54,11 +58,208 @@ def env_secret_values(environ: "os._Environ[str] | dict[str, str]" = os.environ)
     )
 
 
-_ANTHROPIC = re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")
+class _Family(NamedTuple):
+    name: str
+    regex: re.Pattern[str]
+    body_rule: bool  # D-04: the named group "body" must hold a digit or symbol
+    squash: (
+        re.Pattern[str] | None
+    )  # boundary-less twin for the split-key pass, prefix-shaped only
 
 
-def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    out: list[tuple[int, int]] = []
+def _family(name: str, pattern: str, *, body_rule: bool, squash: bool) -> _Family:
+    twin = re.compile(pattern.replace(r"\b", "")) if squash else None
+    return _Family(name, re.compile(pattern), body_rule, twin)
+
+
+_END = r"(?<![.,;:!?)])"  # a value never ends in sentence punctuation
+_VALUE = rf"(?=[^\s'\"]*[A-Za-z])(?P<body>[^\s'\"]{{8,}}{_END})"
+_NAME = r"[A-Z0-9_]*(?:API_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)[A-Z0-9_]*"
+
+_FAMILIES = (
+    _family(
+        "anthropic",
+        r"sk-ant-(?P<body>[A-Za-z0-9_-]{20,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "openai-prefixed",
+        r"sk-(?:proj|svcacct|admin)-(?P<body>[A-Za-z0-9_-]{20,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "openai-legacy",
+        r"\bsk-(?P<body>[A-Za-z0-9]{32,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "voyage", r"\bpa-(?P<body>[A-Za-z0-9_-]{30,})", body_rule=True, squash=True
+    ),
+    _family(
+        "atlas",
+        r"\bal-(?:[a-z]{2}-)?(?P<body>[A-Za-z0-9_-]{30,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "aws-key-id",
+        r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b",
+        body_rule=False,
+        squash=True,
+    ),
+    _family(
+        "aws-secret",
+        r"(?i)aws_secret_access_key\W{1,5}(?P<body>[A-Za-z0-9/+=]{40})",
+        body_rule=True,
+        squash=False,
+    ),
+    _family(
+        "github",
+        r"gh[pousr]_(?P<body>[A-Za-z0-9]{30,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "github-pat",
+        r"github_pat_(?P<body>[A-Za-z0-9_]{40,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "slack",
+        r"xox[abprs]-(?P<body>[A-Za-z0-9-]{10,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family("google", r"AIza(?P<body>[A-Za-z0-9_-]{30,})", body_rule=True, squash=True),
+    _family(
+        "stripe",
+        r"\b(?:sk|rk)_(?:live|test)_(?P<body>[A-Za-z0-9]{16,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "huggingface",
+        r"\bhf_(?P<body>[A-Za-z0-9]{30,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family("npm", r"\bnpm_(?P<body>[A-Za-z0-9]{30,})", body_rule=True, squash=True),
+    _family(
+        "gitlab",
+        r"\bglpat-(?P<body>[A-Za-z0-9_-]{20,})",
+        body_rule=True,
+        squash=True,
+    ),
+    _family(
+        "jwt",
+        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}",
+        body_rule=False,
+        squash=False,
+    ),
+    _family(
+        "pem",
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+        body_rule=False,
+        squash=False,
+    ),
+    _family(
+        "uri-credentials",
+        r"://[^/\s:@]+:[^/\s@]{3,}@",
+        body_rule=False,
+        squash=False,
+    ),
+    _family(
+        "bearer",
+        r"(?i)\b(?:bearer|token)\s+(?P<body>[A-Za-z0-9._~+/=-]{24,})",
+        body_rule=True,
+        squash=False,
+    ),
+    _family(
+        "key-value",
+        rf"(?i)\b{_NAME}['\"]?\s*[=:]\s*['\"]?{_VALUE}",
+        body_rule=True,
+        squash=False,
+    ),
+    _family(
+        "prose",
+        rf"(?i)\b(?:password|passwort|passwd|secret|api[ -]?key|token)\s+(?:is|ist|=|:)\s+['\"]?{_VALUE}",
+        body_rule=True,
+        squash=False,
+    ),
+)
+_SQUASHABLE = tuple(f for f in _FAMILIES if f.squash)
+
+_NOT_PLAIN = re.compile(
+    r"[^A-Za-z-]"
+)  # D-04: a digit or symbol, i.e. not letter or hyphen
+# zero-width space/non-joiner/joiner, word joiner, BOM, soft hyphen, quotes and plus (string concatenation)
+_SEPARATORS = frozenset(map(chr, (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD))) | {
+    '"',
+    "'",
+    "+",
+}
+Span = tuple[int, int]
+
+
+def _is_separator(ch: str) -> bool:
+    return ch.isspace() or ch in _SEPARATORS or ord(ch) < 32
+
+
+def _direct_spans(text: str) -> list[Span]:
+    spans = []
+    for fam in _FAMILIES:
+        for m in fam.regex.finditer(text):
+            body = m.groupdict().get("body")
+            if fam.body_rule and body is not None and not _NOT_PLAIN.search(body):
+                continue
+            spans.append(m.span())
+    return spans
+
+
+def _squashed_spans(text: str) -> list[Span]:
+    """Split keys: drop separators, match the prefix-shaped families, map back to raw offsets.
+
+    A split key has at most two separator runs, so a match is clipped at the third; a continuation
+    segment of plain letters (a normal word) ends the match for the lowercase-bodied families.
+    """
+    idx = [i for i, ch in enumerate(text) if not _is_separator(ch)]
+    sq = "".join(text[i] for i in idx)
+    spans = []
+    for fam in _SQUASHABLE:
+        assert fam.squash is not None
+        for m in fam.squash.finditer(sq):
+            s, e = m.span()
+            starts = [s] + [k + 1 for k in range(s, e - 1) if idx[k + 1] != idx[k] + 1]
+            end = e
+            for i in range(1, len(starts)):
+                seg = sq[starts[i] : starts[i + 1] if i + 1 < len(starts) else e]
+                if i >= 3 or (fam.body_rule and not _NOT_PLAIN.search(seg)):
+                    end = starts[i]
+                    break
+            if end - s < 20:
+                continue
+            if fam.body_rule:
+                body_start = m.start("body")
+                if body_start >= end or not _NOT_PLAIN.search(sq[body_start:end]):
+                    continue
+            spans.append((idx[s], idx[end - 1] + 1))
+    return spans
+
+
+def _spans(text: str, exact: Iterable[str]) -> list[Span]:
+    spans = _direct_spans(text) + _squashed_spans(text)
+    for value in exact:
+        if len(value) >= 8:
+            spans += [m.span() for m in re.finditer(re.escape(value), text)]
+    return spans
+
+
+def _merge(spans: Iterable[Span]) -> list[Span]:
+    out: list[Span] = []
     for s, e in sorted(spans):
         if out and s <= out[-1][1]:
             out[-1] = (out[-1][0], max(out[-1][1], e))
@@ -67,23 +268,39 @@ def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
-def _spans(text: str, exact: Iterable[str]) -> list[tuple[int, int]]:
-    spans = [m.span() for m in _ANTHROPIC.finditer(text)]
-    for value in exact:
-        if len(value) >= 8:
-            spans += [m.span() for m in re.finditer(re.escape(value), text)]
-    return spans
-
-
-def redact(text: str, exact: Iterable[str] = ()) -> str:
+def _mask(text: str, spans: Iterable[Span]) -> str:
     out, pos = [], 0
-    for s, e in _merge(_spans(text, tuple(exact))):
+    for s, e in _merge(spans):
         out += [text[pos:s], REDACTED]
         pos = e
     return "".join(out) + text[pos:]
 
 
+def redact(text: str, exact: Iterable[str] = ()) -> str:
+    return _mask(text, _spans(text, tuple(exact)))
+
+
+def redact_window(parts: Sequence[str], exact: Iterable[str] = ()) -> list[str]:
+    """redact over a sequence of chunks as one text, so a key split across chunks is masked in each.
+
+    Phase 4 passes [previous_tail, current] here (02-CONTEXT.md Specific Ideas); Phase 2 provides
+    the primitive only.
+    """
+    joined = "\n\n".join(parts)
+    spans = _merge(_spans(joined, tuple(exact)))
+    out, offset = [], 0
+    for part in parts:
+        lo, hi = offset, offset + len(part)
+        local = [
+            (max(s, lo) - lo, min(e, hi) - lo) for s, e in spans if s < hi and e > lo
+        ]
+        out.append(_mask(part, local))
+        offset = hi + 2
+    return out
+
+
 class SecretFilter:
+    # shortcut: the egress layer is optional here; Phase 4 passes Hermes' redact_for_egress.
     def __init__(
         self,
         *,
@@ -93,14 +310,26 @@ class SecretFilter:
         self._exact_values = exact_values
         self._egress = egress
 
+    def _finish(self, text: str) -> CleanText:
+        if self._egress is not None:
+            text = self._egress(text)
+        if EGRESS_UNAVAILABLE in text:
+            raise FilterRefused
+        return CleanText(text, _token=_CLEAN_TOKEN)
+
     def clean(self, text: str) -> CleanText:
         try:
             # NUL is stripped before matching so a NUL-split key re-forms and is caught.
-            result = redact(bindable_text(text), tuple(self._exact_values()))
-            if self._egress is not None:
-                result = self._egress(result)
-            if EGRESS_UNAVAILABLE in result:
-                raise FilterRefused
-            return CleanText(result, _token=_CLEAN_TOKEN)
+            local = redact(bindable_text(text), tuple(self._exact_values()))
+            return self._finish(local)
+        except Exception:  # noqa: BLE001 - fail closed: every failure is a refusal
+            raise FilterRefused from None
+
+    def clean_window(self, parts: Sequence[str]) -> list[CleanText]:
+        try:
+            local = redact_window(
+                [bindable_text(p) for p in parts], tuple(self._exact_values())
+            )
+            return [self._finish(p) for p in local]
         except Exception:  # noqa: BLE001 - fail closed: every failure is a refusal
             raise FilterRefused from None
