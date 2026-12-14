@@ -371,5 +371,19 @@ SINGLE += [
     ("nest-env-token", f"token: password={_NEST[6]}", _NEST[6]),
 ]
 
+# Escaped quotes inside quoted values: no tail may survive (backslash-escaped delimiter).
+_ESC_HEAD = draw(LETTERS, 8) + "7"
+_ESC_TAIL = draw(DIGITS, 2) + draw(LETTERS, 14)
+_ESC_DQ = _ESC_HEAD + '\\"' + _ESC_TAIL
+_ESC_SQ = _ESC_HEAD + "\\'" + _ESC_TAIL
+
+SINGLE += [
+    ("esc-double-whole", 'password="' + _ESC_DQ + '"', _ESC_DQ),
+    ("esc-double-tail", 'password="' + _ESC_DQ + '" ok', _ESC_TAIL),
+    ("esc-single-whole", "password='" + _ESC_SQ + "'", _ESC_SQ),
+    ("esc-single-tail", "password='" + _ESC_SQ + "' ok", _ESC_TAIL),
+    ("esc-token-double-tail", 'api_key="' + _ESC_DQ + '" ok', _ESC_TAIL),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5

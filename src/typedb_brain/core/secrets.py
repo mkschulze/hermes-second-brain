@@ -90,7 +90,8 @@ def _value(*, letter: bool) -> str:
         look = rf"(?={cls}*[A-Za-z])" if letter else ""
         return rf"{pre}{look}{cls}{{8,}}{post}"
 
-    quoted = [alt(r'[^"\n]', '"', '"'), alt(r"[^'\n]", "'", "'")]
+    # escape-aware: a backslash-escaped delimiter does not end the value
+    quoted = [alt(r'(?:\\.|[^"\\\n])', '"', '"'), alt(r"(?:\\.|[^'\\\n])", "'", "'")]
     return "(?P<body>" + "|".join([*quoted, alt(r"\S", post=_END)]) + ")"
 
 
