@@ -215,5 +215,175 @@ ACCEPTED_FALSE_NEGATIVES: list[tuple[str, str, str, str]] = [
     ),
 ]
 
+# --- review findings: bypasses of the first filter (each case fails without its fix) ---
+# Finding 1: one shared keyword list, one separator rule (colon without space, "API key", header).
+_KW_PW = [pw() for _ in range(6)]
+# Finding 6: numeric-only passwords, and a quote of the other type inside a quoted value.
+_NUM_PW = draw(DIGITS, 12)
+_NUM_PW_PROSE = draw(DIGITS, 10)
+_QUOTE_TAIL = draw(DIGITS, 3) + "x" + draw(LETTERS, 5)
+_QUOTE_HEAD = draw(LETTERS, 4)
+_QUOTED_BY_DOUBLE = _QUOTE_HEAD + "'" + _QUOTE_TAIL
+_QUOTED_BY_SINGLE = _QUOTE_HEAD + '"' + _QUOTE_TAIL
+
+SINGLE += [
+    ("kw-passwort-colon", f"Passwort: {_KW_PW[0]}", _KW_PW[0]),
+    ("kw-api-key-space", f"API key: {_KW_PW[1]}", _KW_PW[1]),
+    ("kw-x-api-key-header", f"X-Api-Key: {_KW_PW[2]}", _KW_PW[2]),
+    ("kw-db-pass", f"DB_PASS={_KW_PW[3]}", _KW_PW[3]),
+    ("kw-private-key-prose", f"the private key is {_KW_PW[4]}", _KW_PW[4]),
+    ("kw-access-key-eq", f"ACCESS_KEY = {_KW_PW[5]}", _KW_PW[5]),
+    ("pw-numeric-env", f"DB_PASSWORD={_NUM_PW}", _NUM_PW),
+    ("pw-numeric-prose", f"the password is {_NUM_PW_PROSE}", _NUM_PW_PROSE),
+    ("pw-single-quoted-with-dq", f"password='{_QUOTED_BY_SINGLE}'", _QUOTED_BY_SINGLE),
+    ("pw-single-quoted-tail", f"password='{_QUOTED_BY_SINGLE}'", _QUOTE_TAIL),
+    ("pw-double-quoted-with-sq", f'password="{_QUOTED_BY_DOUBLE}"', _QUOTED_BY_DOUBLE),
+    ("pw-double-quoted-tail", f'password="{_QUOTED_BY_DOUBLE}"', _QUOTE_TAIL),
+]
+BENIGN += [
+    "bypass_cache=disable_everything_now and passenger_count=1234567890",
+    "the compass: north-north-east is fine",
+]
+
+# Finding 3: password-only URIs, and passwords holding @ or / (matched up to the last @).
+_URI_ONLY_PW = drawd(ALNUM, 14)
+_URI_AT_PW = draw(LETTERS, 4) + "@" + draw(DIGITS, 3) + "/" + draw(LETTERS, 5)
+# Finding 7: PGP armor ends in "PRIVATE KEY BLOCK".
+_PGP_BODY = [draw(B64, 64) for _ in range(4)]
+PGP = (
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n"
+    + "\n".join(_PGP_BODY)
+    + "\n="
+    + draw(B64, 4)
+    + "\n-----END PGP PRIVATE KEY BLOCK-----"
+)
+
+SINGLE += [
+    (
+        "uri-password-only",
+        f"redis://:{_URI_ONLY_PW}@cache.internal:6379/0",
+        _URI_ONLY_PW,
+    ),
+    (
+        "uri-password-at-slash",
+        f"postgresql://app:{_URI_AT_PW}@db.internal/brain",
+        _URI_AT_PW,
+    ),
+    (
+        "uri-password-at-slash-tail",
+        f"postgresql://app:{_URI_AT_PW}@db.internal/brain",
+        _URI_AT_PW.split("@")[1],
+    ),
+    ("pgp-private-key", "key:\n" + PGP + "\nafter", "\n".join(_PGP_BODY)),
+]
+
+# Finding 2: two split keys back to back (the second prefix sits inside the first match).
+_half = len(ANT) // 2
+_half_admin = len(ANT_ADMIN) // 2
+_TWO_KEYS = (
+    "see "
+    + ANT[:_half]
+    + " "
+    + ANT[_half:]
+    + " "
+    + ANT_ADMIN[:_half_admin]
+    + " "
+    + ANT_ADMIN[_half_admin:]
+    + " ok"
+)
+# Finding 5: splits inside the prefix, and a key tail without any digit.
+_TAIL = draw(LETTERS, 28)
+assert _TAIL != _TAIL.lower() and _TAIL != _TAIL.upper()
+_ANT_LETTER_TAIL = "sk-ant-api03-" + drawd(URLSAFE, 60) + _TAIL
+
+SPLIT += [
+    ("two-keys-first", _TWO_KEYS, ANT),
+    ("two-keys-second", _TWO_KEYS, ANT_ADMIN),
+    (
+        "ant-prefix-split-3way",
+        "see " + ANT[:4] + " " + ANT[4:7] + " " + ANT[7:] + " ok",
+        ANT,
+    ),
+    (
+        "ant-prefix-split-words",
+        "see " + ANT[:3] + " " + ANT[3:7] + " " + ANT[7:] + " ok",
+        ANT,
+    ),
+    ("voyage-prefix-split", "see " + VOYAGE[:1] + " " + VOYAGE[1:] + " ok", VOYAGE),
+    (
+        "ant-digit-free-tail",
+        "see " + _ANT_LETTER_TAIL[: -len(_TAIL)] + " " + _TAIL + " ok",
+        _ANT_LETTER_TAIL,
+    ),
+]
+
+# Finding 4: a JWT split across two window parts (no separator-stripping family covers it).
+SPLIT_WINDOWS.append(("jwt", [JWT[: len(JWT) // 2], JWT[len(JWT) // 2 :]], JWT))
+
+# A quote inside a URI password must never cause a complete miss (regression of the first fix).
+_URI_SQ_PW = draw(LETTERS, 4) + "'" + draw(DIGITS, 3) + draw(LETTERS, 4)
+_URI_DQ_PW = draw(LETTERS, 4) + '"' + draw(DIGITS, 3) + draw(LETTERS, 4)
+_URI_QUOTE_AT_PW = (
+    draw(LETTERS, 3) + "'" + draw(DIGITS, 2) + "@" + draw(LETTERS, 4) + "/x9"
+)
+
+SINGLE += [
+    (
+        "uri-password-single-quote",
+        f"mysql://app:{_URI_SQ_PW}@db.internal/x",
+        _URI_SQ_PW,
+    ),
+    (
+        "uri-password-double-quote",
+        f"mysql://app:{_URI_DQ_PW}@db.internal/x",
+        _URI_DQ_PW,
+    ),
+    (
+        "uri-password-quote-and-at",
+        f"mysql://app:{_URI_QUOTE_AT_PW}@db.internal/x",
+        _URI_QUOTE_AT_PW,
+    ),
+    (
+        "uri-password-quote-and-at-tail",
+        f"mysql://app:{_URI_QUOTE_AT_PW}@db.internal/x",
+        _URI_QUOTE_AT_PW.split("@")[1],
+    ),
+]
+
+# A keyword must not be swallowed as the value of an outer keyword (nested config, nested JSON).
+_NEST = [pw() for _ in range(7)]
+
+SINGLE += [
+    ("nest-yaml-credentials", f"credentials:\n  password: {_NEST[0]}", _NEST[0]),
+    ("nest-yaml-secrets", f"secrets:\n  db_password: {_NEST[1]}", _NEST[1]),
+    ("nest-prose-secret-is", f"the secret is password: {_NEST[2]}", _NEST[2]),
+    (
+        "nest-json-credentials",
+        '{"credentials": {"password": "' + _NEST[3] + '"}}',
+        _NEST[3],
+    ),
+    (
+        "nest-yaml-deep",
+        f"auth:\n  credentials:\n    password: {_NEST[4]}",
+        _NEST[4],
+    ),
+    ("nest-json-secrets", '{"secrets": {"api_key": "' + _NEST[5] + '"}}', _NEST[5]),
+    ("nest-env-token", f"token: password={_NEST[6]}", _NEST[6]),
+]
+
+# Escaped quotes inside quoted values: no tail may survive (backslash-escaped delimiter).
+_ESC_HEAD = draw(LETTERS, 8) + "7"
+_ESC_TAIL = draw(DIGITS, 2) + draw(LETTERS, 14)
+_ESC_DQ = _ESC_HEAD + '\\"' + _ESC_TAIL
+_ESC_SQ = _ESC_HEAD + "\\'" + _ESC_TAIL
+
+SINGLE += [
+    ("esc-double-whole", 'password="' + _ESC_DQ + '"', _ESC_DQ),
+    ("esc-double-tail", 'password="' + _ESC_DQ + '" ok', _ESC_TAIL),
+    ("esc-single-whole", "password='" + _ESC_SQ + "'", _ESC_SQ),
+    ("esc-single-tail", "password='" + _ESC_SQ + "' ok", _ESC_TAIL),
+    ("esc-token-double-tail", 'api_key="' + _ESC_DQ + '" ok', _ESC_TAIL),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5

@@ -1,6 +1,7 @@
 """Contract of the secret filter: one choke point, local layer first, fail closed (SAFE-01)."""
 
 import re
+import time
 
 import pytest
 from secret_corpus import (
@@ -17,6 +18,7 @@ from secret_corpus import (
 
 from typedb_brain.core.secrets import (
     EGRESS_UNAVAILABLE,
+    MAX_TEXT_CHARS,
     REDACTED,
     CleanText,
     FilterRefused,
@@ -166,3 +168,70 @@ def test_env_secret_values_picks_long_secret_named_values():
         "SHORT_TOKEN": "abc",
     }
     assert sorted(env_secret_values(env)) == sorted([long1, long2])
+
+
+def test_exact_value_split_across_window_parts_is_masked_in_every_part():
+    v = draw(ALNUM, 24)
+    parts = [v[:12], v[12:]]
+    for out in (
+        redact_window(parts, [v]),
+        make(exact_values=lambda: [v]).clean_window(parts),
+    ):
+        assert not any(leaked(p, v) for p in out)
+        assert not any(v[:8] in p or v[-8:] in p for p in out)
+
+
+def test_exact_value_with_interleaved_separators_is_masked():
+    v = draw(ALNUM, 24)
+    zw = chr(0x200B)
+    out = make(exact_values=lambda: [v]).clean(f"x {v[:12]}{zw}{v[12:]} y")
+    assert not leaked(out, v) and v[:8] not in out and v[-8:] not in out
+
+
+def test_exact_value_that_is_short_once_separators_are_stripped_still_matches_literally():
+    v = "ab1+cd2+e"  # fake; 9 characters, 7 once the "+" separators are stripped
+    f = make(exact_values=lambda: [v])
+    assert v not in f.clean("x " + v + " y")
+    assert v not in redact("x " + v + " y", [v])
+    parts = ["x ab1+c", "d2+e y"]  # the literal value only exists in the glued parts
+    out = f.clean_window(parts)
+    assert not any("ab1" in p or "d2+e" in p for p in out)
+
+
+# Pathological inputs: every one is 100k-200k characters and must clean in well under two seconds.
+_PATHOLOGICAL = {
+    "sk-": "sk-" * 67_000,
+    "sk-ant-": "sk-ant-" * 30_000,
+    "sk-ant-split": "sk-ant-a1 " * 20_000,
+    "pa-": "pa-1" * 50_000,
+    "eyJ": "eyJ" * 67_000,
+    "eyJ-dots": "eyJaaaaaaaaaaaa." * 12_000,
+    "token=": "token=" * 34_000,
+    "token-run": "token" * 40_000,
+    "password-words": "password: " * 20_000,
+    "letters": "ab" * 100_000,
+    "spaced": "a " * 100_000,
+    "bearer": "bearer " + "a" * 200_000,
+    "uri": "://a:" * 40_000,
+    "pem-headers": "-----BEGIN PRIVATE KEY-----\n" * 10_000,
+    "pem-open": "-----BEGIN " * 20_000,
+    "quotes": '"' * 200_000,
+}
+
+
+@pytest.mark.parametrize("name", list(_PATHOLOGICAL))
+def test_pathological_input_is_cleaned_in_bounded_time(name):
+    text = _PATHOLOGICAL[name]
+    start = time.perf_counter()
+    make().clean(text)
+    make().clean_window([text[: len(text) // 2], text[len(text) // 2 :]])
+    assert time.perf_counter() - start < 2.0
+
+
+def test_over_limit_input_is_refused():
+    f = make()
+    with pytest.raises(FilterRefused):
+        f.clean("a" * (MAX_TEXT_CHARS + 1))
+    with pytest.raises(FilterRefused):
+        f.clean_window(["a" * MAX_TEXT_CHARS, "b"])
+    assert f.clean("a" * MAX_TEXT_CHARS) == "a" * MAX_TEXT_CHARS
