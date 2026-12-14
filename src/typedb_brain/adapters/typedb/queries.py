@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
+from ...core.boundary import threshold_literal
 from ...core.identifiers import LinkKind, NoteKind, SourceKind, label
 from ...core.project import EmbeddingConfig
 
@@ -270,3 +271,53 @@ def export_links(kind: LinkKind) -> str:
         f"match $l isa! {k}, links (source: $x, target: $y); $x has note_id $a; $y has note_id $b; "
         'fetch { "source": $a, "target": $b, "attrs": { $l.* } };'
     )
+
+
+# --- recall reads (Plan 03-05). READ transactions only; values through given rows (D-15). ---
+
+MAX_VECTOR_LIMIT = 1000
+
+
+def _vector_search_stage(embedding: EmbeddingConfig, floor: float, limit: int) -> str:
+    if type(limit) is not int or not 1 <= limit <= MAX_VECTOR_LIMIT:
+        raise ValueError(f"vector limit must be an int in 1..{MAX_VECTOR_LIMIT}")
+    attr = embedding.attribute  # validated against SCHEMA_EMBEDDING_ATTRIBUTES
+    return (
+        f'given $q: vector({embedding.dim}, "float32"); '
+        f"match let $e, $s in cosine_similarity_search({attr}, $q, {threshold_literal(floor)}); "
+        f"$n isa note, has {attr} $e, has note_id $i; select $n, $i, $s; "
+    )
+
+
+def vector_candidates(embedding: EmbeddingConfig, floor: float, limit: int) -> str:
+    """Shape S1 (D-09): the search alone in the first stage, is_recallable in the second.
+
+    Do not move is_recallable into the search stage: the same stage flips the planner to the lossy ANN path (research Pitfall 1).
+    """
+    return (
+        _vector_search_stage(embedding, floor, limit)
+        + f"match let $ok in is_recallable($n); select $i, $s; sort $s desc; limit {limit};"
+    )
+
+
+def vector_unfiltered(embedding: EmbeddingConfig, floor: float, limit: int) -> str:
+    """The first stage alone, no policy: trace only, to name what the policy removed."""
+    return (
+        _vector_search_stage(embedding, floor, limit).replace(
+            "select $n, $i, $s;", "select $i, $s;"
+        )
+        + f"sort $s desc; limit {limit};"
+    )
+
+
+# kind label, content, valid_from and the optional last_used_at per note; never the embedding
+NOTE_DETAILS = (
+    "given $i: string; "
+    "match $n isa! $t, has note_id == $i, has content $c, has valid_from $vf; $t sub note; "
+    "try { $n has last_used_at $lu; }; select $i, $t, $c, $vf, $lu;"
+)
+# every note_link relation the note plays in, supersession included; counted in Python per note
+LINK_COUNTS = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; $l isa note_link, links ($n); select $i, $l;"
+)
