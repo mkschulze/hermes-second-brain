@@ -382,3 +382,192 @@ def test_factors_reorder_seeds():
         ],
     )
     assert ids(run(reader)) == ["b_pref", "a_fact"]
+
+
+# --- Task 3: trace, de-duplication, determinism, no state ---
+
+
+def test_already_injected_is_excluded_before_the_budget():
+    reader = StubReader([("a", 0.9), ("b", 0.8)], [note("a"), note("b")])
+    result = run(reader, already_injected=frozenset({"a"}), trace=True)
+    assert ids(result) == ["b"]
+    by_id = {c.note_id: c for c in result.trace.candidates}
+    assert (by_id["a"].decision, by_id["a"].reason) == ("excluded", "already_injected")
+
+
+def test_equal_normalised_content_is_a_duplicate_of_the_higher_ranked_note():
+    reader = StubReader(
+        [("a", 0.9), ("b", 0.8)], [note("a", "Same  text"), note("b", "same text")]
+    )
+    result = run(reader, trace=True)
+    assert ids(result) == ["a"]
+    assert result.trace.candidates[1].reason == "duplicate"
+
+
+TRACE_KEYS = {
+    "trace_version",
+    "query",
+    "db",
+    "embedder",
+    "config",
+    "timings_ms",
+    "empty_reason",
+    "candidates",
+    "hub_concepts",
+}
+CANDIDATE_KEYS = {
+    "note_id",
+    "category",
+    "legs",
+    "rrf",
+    "factors",
+    "final",
+    "decision",
+    "reason",
+    "by",
+    "chars",
+}
+
+
+def test_trace_json_has_the_documented_shape_and_order():
+    reader = StubReader(
+        [("a", 0.70), ("b", 0.45), ("c", 0.38)],
+        [note("a"), note("b")],
+        unfiltered=[("a", 0.70), ("s", 0.60), ("r", 0.60), ("b", 0.45), ("k", 0.40)],
+        reasons={
+            "s": ("superseded", "a"),
+            "r": ("rejected", None),
+            "k": ("candidate", None),
+        },
+    )
+    doc = run(reader, trace=True).trace.to_json()
+    assert set(doc) == TRACE_KEYS
+    assert doc["trace_version"] == 1
+    assert doc["db"] == "test_db"
+    assert doc["embedder"] == {"model_id": "stub-model", "dim": 2, "prefix_fp": "fp"}
+    assert set(doc["timings_ms"]) == {
+        "embed",
+        "vector",
+        "concept",
+        "expand",
+        "rank",
+        "total",
+    }
+    assert all(set(c) == CANDIDATE_KEYS for c in doc["candidates"])
+    # ranked, then below floor, then policy-filtered by cosine descending then id
+    assert [
+        (c["note_id"], c["decision"], c["reason"], c["by"]) for c in doc["candidates"]
+    ] == [
+        ("a", "injected", None, None),
+        ("b", "injected", None, None),
+        ("c", "excluded", "below_floor", None),
+        ("r", "excluded", "filtered:rejected", None),
+        ("s", "excluded", "filtered:superseded", "a"),
+        ("k", "excluded", "filtered:candidate", None),
+    ]
+    first = doc["candidates"][0]
+    assert set(first["legs"]) == {"vector", "concept", "expansion"}
+    assert first["legs"]["vector"] == {"rank": 1, "cosine": 0.7}
+    assert set(first["factors"]) == {"recency", "staleness", "links", "hop"}
+
+
+def test_trace_rounds_only_in_json():
+    reader = StubReader([("a", 0.7123456)], [note("a")])
+    trace = run(reader, trace=True).trace
+    assert trace.candidates[0].legs["vector"]["cosine"] == 0.7123456
+    assert trace.to_json()["candidates"][0]["legs"]["vector"]["cosine"] == 0.7123
+    assert trace.to_json()["candidates"][0]["rrf"] == round(1 / 61, 4)
+
+
+def test_diagnostics_run_only_when_tracing():
+    reader = StubReader([("a", 0.9)], [note("a")], unfiltered=[("a", 0.9), ("s", 0.8)])
+    result = run(reader)
+    assert result.trace is None
+    assert "vector_unfiltered" not in reader.calls
+    assert "exclusion_reasons" not in reader.calls
+    run(reader, trace=True)
+    assert "vector_unfiltered" in reader.calls
+
+
+@pytest.mark.parametrize(
+    ("query", "reader", "reason"),
+    [
+        (" ", StubReader([], []), "empty_query"),
+        ("q", StubReader([("a", 0.40)], [note("a")]), "no_seed"),
+    ],
+)
+def test_empty_results_still_carry_a_trace(query, reader, reason):
+    result = run(reader, query=query, trace=True)
+    doc = result.trace.to_json()
+    assert result.empty_reason == reason == doc["empty_reason"]
+    assert set(doc) == TRACE_KEYS
+    assert doc["query"] == query
+    assert [c["note_id"] for c in doc["candidates"]] == (
+        ["a"] if reason == "no_seed" else []
+    )
+
+
+def test_hub_concepts_are_listed_in_the_trace():
+    reader = StubReader(
+        [("a", 0.9)],
+        [note("a")],
+        concept_names=["steuer"],
+        mentions={"steuer": 21},
+    )
+    doc = run(reader, CONCEPT_ONLY, query="steuer", trace=True).trace.to_json()
+    assert doc["hub_concepts"] == ["steuer"]
+
+
+def test_budget_exclusions_are_traced_with_their_reason():
+    notes = [note("a", "x" * 2920), note("b", "y" * 100)]
+    reader = StubReader([("a", 0.9), ("b", 0.8)], notes)
+    trace = run(reader, dataclasses.replace(BASE, budget_chars=3000), trace=True).trace
+    assert [(c.note_id, c.reason) for c in trace.candidates] == [
+        ("a", None),
+        ("b", "budget"),
+    ]
+
+
+def test_equal_scores_are_ordered_by_id_and_repeat_exactly():
+    # two neighbours of one seed score exactly the same and have no cosine: the id decides
+    reader = StubReader(
+        [("s", 0.9)],
+        [note(i) for i in ("s", "m", "z")],
+        links={"s": ["z", "m"]},
+    )
+    first = ids(run(reader, EXPAND_ONLY))
+    assert first == ["s", "m", "z"]
+    assert ids(run(reader, EXPAND_ONLY)) == first
+
+
+def test_two_engines_share_no_state():
+    r1 = StubReader([("a", 0.9)], [note("a")], db_name="db1")
+    r2 = StubReader([("z", 0.9)], [note("z")], db_name="db2")
+    e1, e2 = (
+        RecallEngine(r1, StubEmbedder(), BASE),
+        RecallEngine(r2, StubEmbedder(), BASE),
+    )
+    request = RecallRequest(clean("q"), now=NOW)
+    for _ in range(2):
+        assert [n.note_id for n in e1.recall(request).notes] == ["a"]
+        assert [n.note_id for n in e2.recall(request).notes] == ["z"]
+
+
+def test_engine_and_modules_hold_no_mutable_state():
+    from typedb_brain.core import budget, rank, recall, trace
+
+    offenders = [
+        f"{m.__name__}.{k}"
+        for m in (recall, rank, budget, trace)
+        for k, v in vars(m).items()
+        if not k.startswith("__") and isinstance(v, (dict, list, set))
+    ]
+    offenders += [
+        f"RecallEngine.{k}"
+        for k, v in vars(RecallEngine).items()
+        if not k.startswith("__") and isinstance(v, (dict, list, set))
+    ]
+    assert offenders == []
+    assert not hasattr(
+        RecallEngine(StubReader([], []), StubEmbedder(), BASE), "__dict__"
+    )

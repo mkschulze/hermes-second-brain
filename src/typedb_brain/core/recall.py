@@ -4,6 +4,7 @@ Pure Python over two ports (core/ports.py). No module or class state (D-14): the
 belong to the instance, the caller passes already_injected. The recall path never writes (D-15).
 """
 
+import dataclasses
 import math
 import re
 import time
@@ -11,13 +12,13 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
 
 from .boundary import threshold_literal
 from .budget import content_key, fill
 from .ports import Embedder, NoteDetails, NoteReader, NoteSnapshot
 from .rank import clamp, links_factor, rank_key, recency_factor, rrf, staleness_factor
 from .secrets import CleanText, ensure_clean
+from .trace import CandidateTrace, RecallTrace
 
 # Start values until the dev sweep (plan 03-13); keyed by embedder model id: (floor, floor_low) (D-11).
 CALIBRATED_FLOORS = MappingProxyType({"google/embeddinggemma-300m": (0.42, 0.35)})
@@ -113,13 +114,14 @@ class RecallResult:
     notes: tuple[RecalledNote, ...]
     empty_reason: str | None
     timings_ms: dict[str, float]
-    trace: Any = None
+    trace: RecallTrace | None = None
 
 
 @dataclass(frozen=True)
 class _Scored:
     details: NoteDetails
     final: float
+    factors: dict[str, float]
 
 
 def _ms(start: float) -> float:
@@ -201,6 +203,104 @@ def _expand(
     return best, hub
 
 
+@dataclass
+class _Run:
+    """What one recall found, kept so the trace can explain it; lives for one call only."""
+
+    cos: dict[str, float] = field(default_factory=dict)
+    vector_rank: list[str] = field(default_factory=list)
+    concept_rank: list[str] = field(default_factory=list)
+    matched: dict[str, list[str]] = field(default_factory=dict)
+    expanded: dict[str, tuple[int, str, list[str], float]] = field(default_factory=dict)
+    base: dict[str, float] = field(default_factory=dict)
+    hub: list[str] = field(default_factory=list)
+    scored: dict[str, _Scored] = field(default_factory=dict)
+    ranked: list[str] = field(default_factory=list)
+    injected: list[str] = field(default_factory=list)
+    reasons: dict[str, str] = field(default_factory=dict)
+    # trace only: (note_id, cosine, reason, by) of rows the recall policy removed
+    filtered: list[tuple[str, float, str, str | None]] = field(default_factory=list)
+
+
+def _legs(run: _Run, note_id: str) -> dict:
+    expansion = run.expanded.get(note_id) if note_id not in run.base else None
+    vector = None
+    if note_id in run.cos:
+        rank = (
+            run.vector_rank.index(note_id) + 1 if note_id in run.vector_rank else None
+        )
+        vector = {"rank": rank, "cosine": run.cos[note_id]}
+    concept = None
+    if note_id in run.matched:
+        rank = (
+            run.concept_rank.index(note_id) + 1 if note_id in run.concept_rank else None
+        )
+        concept = {"rank": rank, "concepts": run.matched[note_id]}
+    if expansion is not None:
+        expansion = {"hop": expansion[0], "via": expansion[1], "path": expansion[2]}
+    return {"vector": vector, "concept": concept, "expansion": expansion}
+
+
+def _candidate_traces(run: _Run, cfg: RecallConfig) -> list[CandidateTrace]:
+    """Scored candidates in final rank order, then below-floor ones, then policy-filtered rows."""
+    out = []
+    for i in run.ranked:
+        sc = run.scored[i]
+        hop = 0 if i in run.base else run.expanded[i][0]
+        out.append(
+            CandidateTrace(
+                note_id=i,
+                category=sc.details.kind,
+                legs=_legs(run, i),
+                rrf=run.base[i] if i in run.base else run.expanded[i][3],
+                factors={**sc.factors, "hop": cfg.hop_decay**hop},
+                final=sc.final,
+                decision="injected" if i in run.injected else "excluded",
+                reason=None if i in run.injected else run.reasons[i],
+                by=None,
+                chars=len(sc.details.content),
+            )
+        )
+    below = {i for i in run.cos if i not in run.base}
+    below |= {i for i in run.matched if i not in run.cos}
+    for i in sorted(below, key=lambda i: (i not in run.cos, -run.cos.get(i, 0.0), i)):
+        out.append(
+            CandidateTrace(
+                i,
+                None,
+                _legs(run, i),
+                None,
+                None,
+                None,
+                "excluded",
+                "below_floor",
+                None,
+                None,
+            )
+        )
+    for i, cosine, reason, by in run.filtered:
+        legs = {
+            "vector": {"rank": None, "cosine": cosine},
+            "concept": None,
+            "expansion": None,
+        }
+        out.append(
+            CandidateTrace(
+                i,
+                None,
+                legs,
+                None,
+                None,
+                None,
+                "excluded",
+                f"filtered:{reason}",
+                by,
+                None,
+            )
+        )
+    return out
+
+
 class RecallEngine:
     __slots__ = ("_config", "_embedder", "_reader")
 
@@ -217,10 +317,27 @@ class RecallEngine:
         context = None if request.context is None else ensure_clean(request.context)
         t0 = time.perf_counter()
         timings = dict.fromkeys(("embed", "vector", "concept", "expand", "rank"), 0.0)
+        run = _Run()
 
         def done(notes: tuple[RecalledNote, ...], reason: str | None) -> RecallResult:
             timings["total"] = _ms(t0)
-            return RecallResult(notes, reason, timings)
+            trace = None
+            if request.trace:
+                trace = RecallTrace(
+                    query=str(query),
+                    db=self._reader.db_name,
+                    embedder={
+                        "model_id": self._embedder.model_id,
+                        "dim": self._embedder.dim,
+                        "prefix_fp": self._embedder.prefix_fingerprint,
+                    },
+                    config=dataclasses.asdict(cfg),
+                    timings_ms=dict(timings),
+                    empty_reason=reason,
+                    candidates=tuple(_candidate_traces(run, cfg)),
+                    hub_concepts=tuple(run.hub),
+                )
+            return RecallResult(notes, reason, timings, trace)
 
         if not query.strip():
             return done((), "empty_query")
@@ -237,79 +354,104 @@ class RecallEngine:
             t = time.perf_counter()
             rows = snap.vector_candidates(vector, cfg.floor_low, cfg.vector_limit)
             timings["vector"] = _ms(t)
-            cos: dict[str, float] = {}
             for note_id, c in rows:
                 if c >= cfg.floor_low:
-                    cos[note_id] = max(c, cos.get(note_id, c))
+                    run.cos[note_id] = max(c, run.cos.get(note_id, c))
+            if (
+                request.trace
+            ):  # diagnostic lookups never run on the production path (D-17)
+                unfiltered: dict[str, float] = {}
+                for note_id, c in snap.vector_unfiltered(
+                    vector, cfg.floor_low, cfg.vector_limit
+                ):
+                    unfiltered[note_id] = max(c, unfiltered.get(note_id, c))
+                removed = sorted(set(unfiltered) - {i for i, _ in rows})
+                why = snap.exclusion_reasons(removed) if removed else {}
+                run.filtered = sorted(
+                    ((i, unfiltered[i], *why[i]) for i in removed if i in why),
+                    key=lambda r: (-r[1], r[0]),
+                )
 
-            matched: dict[str, list[str]] = {}
-            rarity: dict[str, float] = {}
-            if cfg.concept and cos:  # without a cosine row no note can become a seed
+            if (
+                cfg.concept and run.cos
+            ):  # without a cosine row no note can become a seed
                 t = time.perf_counter()
-                matched, rarity, _hub = _concept_matches(snap, text, cfg)
+                run.matched, rarity, run.hub = _concept_matches(snap, text, cfg)
                 timings["concept"] = _ms(t)
-            concept_rank = sorted(
-                (i for i in matched if i in cos),
-                key=lambda i: (-len(matched[i]), -rarity[i], i),
-            )
-            seeds = {i for i, c in cos.items() if c >= cfg.floor} | set(concept_rank)
+                run.concept_rank = sorted(
+                    (i for i in run.matched if i in run.cos),
+                    key=lambda i: (-len(run.matched[i]), -rarity[i], i),
+                )
+            seeds = {i for i, c in run.cos.items() if c >= cfg.floor}
+            seeds |= set(run.concept_rank)
             if not seeds:
                 return done((), "no_seed")
-            vector_rank = sorted(seeds, key=lambda i: (-cos[i], i))
-            base = rrf(
-                {"vector": vector_rank, "concept": concept_rank},
+            run.vector_rank = sorted(seeds, key=lambda i: (-run.cos[i], i))
+            run.base = rrf(
+                {"vector": run.vector_rank, "concept": run.concept_rank},
                 {"vector": cfg.w_vector, "concept": cfg.w_concept},
                 cfg.rrf_k,
             )
-            expanded: dict[str, tuple[int, str, list[str], float]] = {}
             if cfg.expansion:
                 t = time.perf_counter()
-                expanded, _hub2 = _expand(snap, base, cfg)
+                run.expanded, hub = _expand(snap, run.base, cfg)
+                run.hub += [h for h in hub if h not in run.hub]
                 timings["expand"] = _ms(t)
-            details = snap.details(sorted(set(base) | set(expanded)))
+            details = snap.details(sorted(set(run.base) | set(run.expanded)))
 
         t = time.perf_counter()
         half_lives = {
             "project_fact": cfg.half_life_project_fact_days,
             "learned_workflow": cfg.half_life_learned_workflow_days,
         }
-        scored: dict[str, _Scored] = {}
         for note_id, d in details.items():
-            factors = (
-                recency_factor(d.kind, d.valid_from, request.now, half_lives),
-                staleness_factor(
+            raw = {
+                "recency": recency_factor(
+                    d.kind, d.valid_from, request.now, half_lives
+                ),
+                "staleness": staleness_factor(
                     d.last_used_at, request.now, cfg.stale_after_days, cfg.stale_factor
                 ),
-                links_factor(d.link_count),
+                "links": links_factor(d.link_count),
+            }
+            factors = {
+                k: clamp(v, cfg.factor_min, cfg.factor_max) for k, v in raw.items()
+            }
+            final = (
+                run.base[note_id] if note_id in run.base else run.expanded[note_id][3]
             )
-            final = base[note_id] if note_id in base else expanded[note_id][3]
-            for f in factors:
-                final *= clamp(f, cfg.factor_min, cfg.factor_max)
-            scored[note_id] = _Scored(d, final)
-        ranked = sorted(scored, key=lambda i: rank_key(i, scored[i].final, cos.get(i)))
+            for f in factors.values():
+                final *= f
+            run.scored[note_id] = _Scored(d, final, factors)
+        run.ranked = sorted(
+            run.scored, key=lambda i: rank_key(i, run.scored[i].final, run.cos.get(i))
+        )
 
         survivors: list[tuple[str, int]] = []
         seen: set[str] = set()
-        for note_id in ranked:
+        for note_id in run.ranked:
             if note_id in request.already_injected:
+                run.reasons[note_id] = "already_injected"
                 continue
-            content = scored[note_id].details.content
+            content = run.scored[note_id].details.content
             key = content_key(content)
             if key in seen:
+                run.reasons[note_id] = "duplicate"
                 continue
             seen.add(key)
             survivors.append((note_id, len(content) + cfg.note_overhead))
-        injected, _ = fill(survivors, cfg.budget_chars, cfg.max_notes)
+        run.injected, skipped = fill(survivors, cfg.budget_chars, cfg.max_notes)
+        run.reasons.update(skipped)
         notes = tuple(
             RecalledNote(
                 i,
-                scored[i].details.kind,
-                scored[i].details.content,
-                scored[i].details.valid_from,
-                scored[i].final,
-                len(scored[i].details.content),
+                run.scored[i].details.kind,
+                run.scored[i].details.content,
+                run.scored[i].details.valid_from,
+                run.scored[i].final,
+                len(run.scored[i].details.content),
             )
-            for i in injected
+            for i in run.injected
         )
         timings["rank"] = _ms(t)
         return done(notes, None)
