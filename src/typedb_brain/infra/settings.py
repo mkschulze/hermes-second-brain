@@ -30,17 +30,19 @@ class Settings:
     username: str
     password: str = field(repr=False)
 
+    def __post_init__(self) -> None:
+        # every construction path (from_env, provision, the plugin later) passes here
+        if _host(self.address) not in _LOOPBACK:
+            raise SettingsError(
+                f"TypeDB address host {_host(self.address)!r} is not loopback; "
+                "TLS is disabled, so credentials would travel in plaintext"
+            )
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "Settings":
         missing = [v for v in _VARS if not env.get(v)]
         if missing:
             raise SettingsError("missing settings: " + ", ".join(missing))
-        address = env["TYPEDB_BRAIN_ADDRESS"]
-        if _host(address) not in _LOOPBACK:
-            raise SettingsError(
-                f"TYPEDB_BRAIN_ADDRESS host {_host(address)!r} is not loopback; "
-                "TLS is disabled, so credentials would travel in plaintext"
-            )
         return cls(*(env[v] for v in _VARS))
 
 

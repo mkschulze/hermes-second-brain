@@ -65,7 +65,7 @@ def test_provision_guards_run_before_any_connect(username, admin_password, passw
 
 
 def test_settings_repr_hides_password():
-    assert "secret-value" not in repr(Settings("a", "u", "secret-value"))
+    assert "secret-value" not in repr(Settings("127.0.0.1:1760", "u", "secret-value"))
 
 
 def test_settings_from_env_names_missing_variables():
@@ -101,6 +101,14 @@ def test_settings_accepts_loopback_addresses(address):
 def test_settings_rejects_non_loopback_address(address):
     with pytest.raises(SettingsError, match="not loopback"):
         Settings.from_env(_env(address))
+    with pytest.raises(SettingsError, match="not loopback"):
+        Settings(address, "brain", "p" * 40)
+
+
+def test_provision_never_sends_credentials_to_a_non_loopback_host():
+    # must fail in Settings, before any network call (a connect attempt would retry for 30 s)
+    with pytest.raises(SettingsError, match="not loopback"):
+        provision("10.0.0.5:1760", "x" * 40, "brain", "p" * 40)
 
 
 def test_main_reports_driver_and_os_errors_without_traceback(
