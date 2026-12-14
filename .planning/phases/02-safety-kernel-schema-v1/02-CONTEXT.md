@@ -79,6 +79,6 @@ Every write into a project database is safe by design: secrets are filtered at o
 
 - PII masking (Steuer-ID, IBAN): not in Phase 2 by user decision; revisit if TaxOn needs it
 - Optional `brain-up` guard that refuses an image-digest change without a matching export manifest
-- Loopback guard in `Settings()`/`connect()` (Phase 1 review IN-02), for Phase 4
+- (done 2026-12-14, aebf75e) Loopback guard moved into `Settings.__post_init__`: every Settings construction rejects non-loopback hosts
 
 </deferred>
