@@ -6,6 +6,8 @@ text into an exception.
 Credentials only (D-05): no personal-identifier patterns. Tighter matching (D-04): a suspected key
 body must contain a digit or a symbol (anything but an ASCII letter or hyphen), so hyphenated prose
 is not masked; the price is a documented list of accepted false negatives in tests/secret_corpus.py.
+The exception (D-04 amendment): an explicit "keyword = value" or "keyword: value" assignment masks
+any value of 8+ characters.
 
 Phase 3's embedder and Phase 5's extractor must call ensure_clean on their text arguments too.
 """
@@ -82,17 +84,25 @@ def _family(
     return _Family(name, re.compile(pattern), body_rule, twin, rescan)
 
 
-_END = r"(?<![.,;:!?)])"  # a value never ends in sentence punctuation
-# One keyword list and one separator rule for the key=value and the prose form (finding 1).
-# Password-like names accept numeric-only values; token-like names need a letter in the value so
-# max_tokens=128000 stays untouched (finding 6). PASS must be a whole word (not bypass/compass).
-_KW_SECRET = r"PASSWOR[DT]|PASSWD|PASSPHRASE|(?<![A-Z])PASS(?![A-Z])|SECRET|CREDENTIAL"
+# One keyword list for the key=value and the prose form (finding 1). Password-like names accept
+# numeric-only values; token-like names need a letter in the value so max_tokens=128000 stays
+# untouched (finding 6). PASS must be a whole word (not bypass/compass); a bare upper-case PWD is the
+# shell's working directory, not a password, so it is excluded (pwd= and DB_PWD= are keywords).
+_KW_SECRET = (
+    r"P[A4]SSW[O0]R[DT]|PASSWD|PASSPHRASE|(?<![A-Z])PASS(?![A-Z])|SECRET|CREDENTIAL|KENNWORT"
+    r"|(?-i:(?!(?<![A-Za-z0-9_])PWD\b))(?<![A-Z])PWD(?![A-Z])|(?<![A-Z])PSW(?![A-Z])"
+)
 _KW_TOKEN = r"API[ _-]?KEY|TOKEN|(?:PRIVATE|ACCESS|ENCRYPTION)[ _-]?KEY"
-_SEP = r"(?:\s+(?:is|ist)\s+|['\"]?\s*[=:]\s*)"
+_EXPLICIT = r"['\"]?\s*[=:]\s*"
+_PROSE = r"\s+(?:is|ist)\s+"
 
 
 def _value(*, letter: bool) -> str:
-    """A value of 8+ characters; a quoted one runs to its own closing quote (finding 6)."""
+    """A value of 8+ characters; a quoted one runs to its own closing quote (finding 6).
+
+    An unquoted one is the whole run up to whitespace, trailing punctuation included: a password may
+    end in "!" or ")", so nothing is left behind (CR-01); the price is a masked sentence period.
+    """
 
     def alt(cls: str, pre: str = "", post: str = "") -> str:
         look = rf"(?={cls}{{0,512}}[A-Za-z])" if letter else ""
@@ -100,14 +110,19 @@ def _value(*, letter: bool) -> str:
 
     # escape-aware: a backslash-escaped delimiter does not end the value
     quoted = [alt(r'(?:\\.|[^"\\\n])', '"', '"'), alt(r"(?:\\.|[^'\\\n])", "'", "'")]
-    return "(?P<body>" + "|".join([*quoted, alt(r"\S", post=_END)]) + ")"
+    return "(?P<body>" + "|".join([*quoted, alt(r"\S")]) + ")"
 
 
-def _keyword_family(name: str, keywords: str, *, letter: bool) -> _Family:
+def _keyword_family(
+    name: str, keywords: str, *, letter: bool, explicit: bool
+) -> _Family:
+    """An explicit assignment (= or :) masks any value of 8+ characters (D-04 amendment, WR-01);
+    the prose form ("the password is ...") keeps the digit-or-symbol rule."""
+    sep = _EXPLICIT if explicit else _PROSE
     return _family(
         name,
-        rf"(?i)\b[A-Z0-9_]{{0,128}}(?:{keywords})[A-Z0-9_]{{0,128}}{_SEP}{_value(letter=letter)}",
-        body_rule=True,
+        rf"(?i)\b[A-Z0-9_]{{0,128}}(?:{keywords})[A-Z0-9_]{{0,128}}{sep}{_value(letter=letter)}",
+        body_rule=not explicit,
         squash=False,
         rescan=True,
     )
@@ -217,8 +232,16 @@ _FAMILIES = (
         body_rule=True,
         squash=False,
     ),
-    _keyword_family("key-value-secret", _KW_SECRET, letter=False),
-    _keyword_family("key-value-token", _KW_TOKEN, letter=True),
+    _family(
+        "basic-auth",
+        r"(?i)\bauthorization['\"]?\s*[=:]\s*['\"]?basic\s+(?P<body>[A-Za-z0-9+/]{8,512}={0,2})",
+        body_rule=False,
+        squash=False,
+    ),
+    _keyword_family("key-value-secret", _KW_SECRET, letter=False, explicit=True),
+    _keyword_family("key-value-token", _KW_TOKEN, letter=True, explicit=True),
+    _keyword_family("prose-secret", _KW_SECRET, letter=False, explicit=False),
+    _keyword_family("prose-token", _KW_TOKEN, letter=True, explicit=False),
 )
 _SQUASHABLE = tuple(f for f in _FAMILIES if f.squash)
 
@@ -228,11 +251,9 @@ _NOT_PLAIN = re.compile(
 # a continuation segment that is an ordinary word: single-case letters, optionally capitalised
 _WORD = re.compile(r"[A-Za-z][a-z-]*|[A-Z-]+")
 # zero-width space/non-joiner/joiner, word joiner, BOM, soft hyphen, quotes and plus (string concatenation)
-_SEPARATORS = frozenset(map(chr, (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD))) | {
-    '"',
-    "'",
-    "+",
-}
+_INVISIBLE = frozenset(map(chr, (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD)))
+_INVISIBLE_RE = re.compile("[" + "".join(sorted(_INVISIBLE)) + "]")
+_SEPARATORS = _INVISIBLE | {'"', "'", "+"}
 Span = tuple[int, int]
 
 
@@ -240,7 +261,7 @@ def _is_separator(ch: str) -> bool:
     return ch.isspace() or ch in _SEPARATORS or ord(ch) < 32
 
 
-def _direct_spans(text: str) -> list[Span]:
+def _scan(text: str) -> list[Span]:
     spans = []
     for fam in _FAMILIES:
         pos = 0
@@ -250,13 +271,25 @@ def _direct_spans(text: str) -> list[Span]:
             # every other family resumes after its match (rescanning those is quadratic)
             pos = m.start("body") if fam.rescan else m.end()
             body = m.groupdict().get("body")
+            # trailing sentence punctuation is no "symbol" ("the secret is everything.")
             if (
                 fam.body_rule
                 and body is not None
-                and not _NOT_PLAIN.search(body.strip("'\""))
+                and not _NOT_PLAIN.search(body.strip("'\"").rstrip(".,;:!?)"))
             ):
                 continue
             spans.append(m.span())
+    return spans
+
+
+def _direct_spans(text: str) -> list[Span]:
+    spans = _scan(text)
+    if _INVISIBLE_RE.search(text):
+        # a keyword split by a zero-width character ("pass<ZWSP>word"): scan the text without them
+        kept = [i for i, ch in enumerate(text) if ch not in _INVISIBLE]
+        spans += [
+            (kept[s], kept[e - 1] + 1) for s, e in _scan("".join(text[i] for i in kept))
+        ]
     return spans
 
 
