@@ -38,3 +38,11 @@ class EmbeddingMismatch(BrainError):
 
 class InitFailed(BrainError):
     pass
+
+
+class WriteFailed(BrainError):
+    """A write transaction failed; carries the driver's [CODE] only, never its message (D-13)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(f"write failed ({code})")
+        self.code = code

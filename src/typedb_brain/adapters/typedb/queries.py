@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
+from ...core.identifiers import NoteKind, label
 from ...core.project import EmbeddingConfig
 
 META_KEY = "brain"
@@ -24,6 +25,34 @@ READ_BRAIN_META = 'match $m isa brain_meta; fetch { "meta": { $m.* } };'
 SET_SCHEMA_VERSION = (
     "given $v: integer; match $m isa brain_meta; update $m has schema_version == $v;"
 )
+
+MAX_EXTERNAL_REFS = 32
+
+
+def insert_note(
+    kind: NoteKind, embedding: EmbeddingConfig | None, ref_count: int
+) -> str:
+    """Immutable idempotent note insert (P2-F3). Refs are part of the creating insert, so a replay adds none."""
+    if type(ref_count) is not int or not 0 <= ref_count <= MAX_EXTERNAL_REFS:
+        raise ValueError("ref_count out of range")
+    given = (
+        "$i: string, $c: string, $h: string, $vf: datetime, $ra: datetime, $o: string"
+    )
+    has = (
+        "has note_id == $i, has content == $c, has content_hash == $h, "
+        "has valid_from == $vf, has recorded_at == $ra, has origin == $o"
+    )
+    if embedding is not None:
+        given += f', $v: vector({embedding.dim}, "float32")'
+        has += f", has {embedding.attribute} == $v"
+    for k in range(ref_count):
+        given += f", $r{k}: string"
+        has += f", has external_ref == $r{k}"
+    return (
+        f"given {given}; match not {{ $x isa note, has note_id == $i; }}; "
+        f"insert $n isa {label(kind, NoteKind)}, {has};"
+    )
+
 
 _FILE = re.compile(r"(\d{4})_([a-z0-9_]+)\.tql")
 _SLOT = "__EMBEDDING_DIM__"
