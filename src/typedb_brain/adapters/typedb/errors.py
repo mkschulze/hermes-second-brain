@@ -46,3 +46,7 @@ class WriteFailed(BrainError):
     def __init__(self, code: str) -> None:
         super().__init__(f"write failed ({code})")
         self.code = code
+
+
+class RestoreFailed(BrainError):
+    """An export could not be restored; names the file, line or database, never contents (D-13)."""

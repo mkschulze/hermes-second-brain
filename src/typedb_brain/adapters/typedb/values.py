@@ -2,6 +2,7 @@
 
 import calendar
 import datetime as dtm
+import re
 
 from typedb.driver import Datetime
 
@@ -26,3 +27,15 @@ class UtcDatetime(Datetime):
 
 def utc_now() -> dtm.datetime:
     return dtm.datetime.now(dtm.UTC)
+
+
+_SERVER_DATETIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?")
+
+
+def parse_server_datetime(text: str) -> dtm.datetime:
+    """Server fetch output (UTC, no zone, up to nanoseconds) as an aware UTC datetime, truncated to microseconds."""
+    m = _SERVER_DATETIME.fullmatch(text) if isinstance(text, str) else None
+    if m is None:
+        raise ValueError("not a server datetime")
+    micros = int((m[2] or "").ljust(9, "0")[:6])
+    return dtm.datetime.fromisoformat(m[1]).replace(microsecond=micros, tzinfo=dtm.UTC)

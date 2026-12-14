@@ -1,4 +1,4 @@
-"""The brain command (D-06): init, migrate (export and restore join in Plan 02-05)."""
+"""The brain command (D-06): init, migrate, export, restore."""
 
 import argparse
 import os
@@ -8,11 +8,13 @@ from pathlib import Path
 
 from ..adapters.typedb.connection import inspect_project
 from ..adapters.typedb.errors import BrainError, error_code
-from ..adapters.typedb.lifecycle import create_project_db
+from ..adapters.typedb.export import export_project
+from ..adapters.typedb.lifecycle import create_project_db, restore_project_db
 from ..adapters.typedb.migrate import migrate
 from ..core.project import (
     DEFAULT_EMBEDDING,
     PRODUCTION_NAMING,
+    SLUG_PATTERN,
     EmbeddingConfig,
     NamePolicy,
     parse_slug,
@@ -40,6 +42,21 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--query-prefix", default=DEFAULT_EMBEDDING.query_prefix)
     migrate_cmd = sub.add_parser("migrate", help="apply pending schema migrations")
     migrate_cmd.add_argument("slug", type=parse_slug)
+    export = sub.add_parser(
+        "export", help="write a private, checksummed export of a project database"
+    )
+    which = export.add_mutually_exclusive_group(required=True)
+    which.add_argument("slug", nargs="?", type=parse_slug)
+    which.add_argument("--all", action="store_true", help="every project database")
+    export.add_argument(
+        "--out",
+        type=Path,
+        help="export root (default: ~/.local/share/typedb-brain/exports)",
+    )
+    restore = sub.add_parser("restore", help="create a project database from an export")
+    restore.add_argument("slug", type=parse_slug)
+    restore.add_argument("--from", dest="source", type=Path, required=True)
+    restore.add_argument("--format", choices=("native", "jsonl"), default="native")
     return parser
 
 
@@ -80,6 +97,30 @@ def _migrate(driver, args, naming: NamePolicy) -> None:
     print(f"{meta.db_name}: schema_version {meta.schema_version} -> {after}{note}")
 
 
+def _export(driver, args, naming: NamePolicy) -> None:
+    if args.slug is not None:
+        slugs = [args.slug]
+    else:
+        prefix = naming.prefix
+        slugs = sorted(
+            n.removeprefix(prefix)
+            for n in (d.name for d in driver.databases.all())
+            if n.startswith(prefix) and SLUG_PATTERN.fullmatch(n.removeprefix(prefix))
+        )
+    if not slugs:
+        print("no projects found")
+    for slug in slugs:
+        out = export_project(driver, naming, slug, root=args.out)
+        print(f"exported {naming.db_name(slug)} to {out}")
+
+
+def _restore(driver, args, naming: NamePolicy) -> None:
+    name = restore_project_db(driver, naming, args.slug, args.source, fmt=args.format)
+    print(
+        f"restored {name} from {args.source} ({args.format}): counts match the manifest"
+    )
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -104,8 +145,12 @@ def main(
         driver = connect(settings if settings is not None else _settings(args.env_file))
         if args.command == "init":
             _init(driver, args, naming, embedding)
-        else:
+        elif args.command == "migrate":
             _migrate(driver, args, naming)
+        elif args.command == "export":
+            _export(driver, args, naming)
+        else:
+            _restore(driver, args, naming)
         return 0
     except (BrainError, SettingsError, ProvisionError) as e:
         print(f"brain: {e}", file=sys.stderr)

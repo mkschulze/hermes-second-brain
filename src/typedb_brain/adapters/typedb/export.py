@@ -1,0 +1,328 @@
+"""Export of a project database: a native snapshot plus a checksummed manifest.
+
+An export is a PLAINTEXT copy of the whole memory (notes, transcripts, vectors). Directories are
+0700 and files 0600, outside the repo by default, and an export is in the purge scope of Phase 6.
+"""
+
+import datetime as dtm
+import hashlib
+import json
+import os
+from dataclasses import asdict
+from importlib.metadata import version as dist_version
+from pathlib import Path
+
+from typedb.driver import FileCompression, TransactionType
+
+from ...core.identifiers import (
+    Decision,
+    LinkKind,
+    NoteKind,
+    Origin,
+    SourceKind,
+)
+from ...core.secrets import FilterRefused
+from ...infra import pins
+from . import queries
+from .connection import inspect_project
+from .errors import RestoreFailed
+from .values import parse_server_datetime
+
+DEFAULT_EXPORT_ROOT = Path.home() / ".local" / "share" / "typedb-brain" / "exports"
+MANIFEST_FORMAT = "typedb-brain-export/1"
+JSONL_FORMAT = "typedb-brain-jsonl/1"
+NATIVE_FILES = ("schema.typeql", "data.typedb")
+
+
+def _total(tx, query: str) -> int:
+    rows = list(tx.query(query).resolve().as_concept_rows())
+    return rows[0].get("total").try_get_value() if rows else 0
+
+
+def _count_all(tx, attribute: str) -> dict[str, int]:
+    counts = {t: _total(tx, queries.count_query(t)) for t in queries.COUNTED_TYPES}
+    for attr in (attribute, "external_ref", "last_used_at"):
+        counts[f"note.{attr}"] = _total(tx, queries.count_owned(attr))
+    return counts
+
+
+def count_instances(
+    driver, db_name: str, attribute: str = "embedding"
+) -> dict[str, int]:
+    """Instances per type plus note-attribute pairs, from one READ transaction."""
+    with driver.transaction(db_name, TransactionType.READ) as tx:
+        return _count_all(tx, attribute)
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def export_project(driver, naming, slug: str, *, root: Path | None = None) -> Path:
+    """Write a fresh 0700 directory holding schema.typeql, data.typedb and manifest.json; return it.
+
+    Never overwrites: the directory name carries a UTC timestamp with microseconds and is created
+    exclusively. The JSONL copy and the manifest counts come from one READ transaction taken right
+    after the native export, so run it while the project is idle.
+    """
+    meta = inspect_project(
+        driver, naming, slug
+    )  # missing or uninitialised raises; never creates
+    base = Path(root) if root is not None else DEFAULT_EXPORT_ROOT
+    # shortcut: umask is process-wide; fine for the CLI, the plugin must never call export
+    old = os.umask(0o077)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        stamp = dtm.datetime.now(dtm.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        out = base / f"{meta.db_name}-{stamp}"
+        out.mkdir(mode=0o700)  # exist_ok False: a directory is never reused
+        driver.databases.get(meta.db_name).export_to_file(
+            str(out / "schema.typeql"), str(out / "data.typedb"), FileCompression.ZSTD
+        )
+        sv = driver.server_version()
+        header = {
+            "rec": "header",
+            "format": JSONL_FORMAT,
+            "project": slug,
+            "schema_version": meta.schema_version,
+            "server": sv.version,
+            "driver": dist_version("typedb-driver"),
+            "embedding": asdict(meta.embedding),
+        }
+        with driver.transaction(meta.db_name, TransactionType.READ) as tx:
+            counts = _write_jsonl(
+                tx, out / "data.jsonl", header, meta.embedding.attribute
+            )
+        files = {name: _sha256(out / name) for name in (*NATIVE_FILES, "data.jsonl")}
+        pin_file = Path("versions.toml")
+        server_pin = pins.load(pin_file)["server"] if pin_file.exists() else {}
+        manifest = {
+            "format": MANIFEST_FORMAT,
+            "project": slug,
+            "db_name": meta.db_name,
+            "created_at": dtm.datetime.now(dtm.UTC).isoformat(),
+            "server": {"distribution": sv.distribution, "version": sv.version},
+            "driver_version": dist_version("typedb-driver"),
+            "image": server_pin.get("image"),
+            "digest": server_pin.get("digest"),
+            "schema_version": meta.schema_version,
+            "embedding": asdict(meta.embedding),
+            "counts": counts,
+            "files": files,
+        }
+        with (out / "manifest.json").open("x", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+    finally:
+        os.umask(old)
+    return out
+
+
+def _docs(tx, query: str) -> list[dict]:
+    docs = list(tx.query(query).resolve().as_concept_documents())
+    # sorted, so the same data gives the same file
+    return sorted(docs, key=lambda d: json.dumps(d, sort_keys=True))
+
+
+def _records(tx, attribute: str):
+    """Records in dependency order: every record only refers to ones written before it."""
+    for doc in _docs(tx, queries.EXPORT_NOTES):
+        attrs = doc["attrs"]
+        if attribute in attrs:
+            attrs["embedding"] = attrs.pop(
+                attribute
+            )  # the file format has one fixed key
+        yield {"rec": "note", "kind": doc["kind"], "attrs": attrs}
+    for doc in _docs(tx, queries.EXPORT_CONCEPTS):
+        yield {"rec": "concept", **doc["attrs"]}
+    for doc in _docs(tx, queries.EXPORT_MENTIONS):
+        yield {"rec": "mention", **doc}
+    for doc in _docs(tx, queries.EXPORT_SESSIONS):
+        yield {"rec": "session", **doc["attrs"]}
+    for doc in _docs(tx, queries.EXPORT_EPISODES):
+        yield {"rec": "episode", **doc["attrs"], "session_id": doc["session_id"]}
+    for source_kind in SourceKind:
+        for doc in _docs(tx, queries.export_derivations(source_kind)):
+            yield {
+                "rec": "derivation",
+                "source_kind": source_kind.value,
+                "note": doc["note"],
+                "source_id": doc["source_id"],
+                **doc["attrs"],
+            }
+    for kind in LinkKind:
+        for doc in _docs(tx, queries.export_links(kind)):
+            yield {
+                "rec": "link",
+                "kind": kind.value,
+                "source": doc["source"],
+                "target": doc["target"],
+                **doc["attrs"],
+            }
+    for doc in _docs(tx, queries.EXPORT_SUPERSESSIONS):
+        yield {
+            "rec": "supersession",
+            "newer": doc["newer"],
+            "older": doc["older"],
+            **doc["attrs"],
+        }
+    for doc in _docs(tx, queries.EXPORT_REVIEWS):
+        yield {"rec": "review", "note": doc["note"], **doc["attrs"]}
+    for doc in _docs(tx, queries.EXPORT_RETRACTIONS):
+        attrs = dict(doc["attrs"])
+        if "retraction_reason" in attrs:
+            attrs["reason"] = attrs.pop("retraction_reason")
+        yield {"rec": "retraction", "note": doc["note"], **attrs}
+
+
+def _write_jsonl(tx, path: Path, header: dict, attribute: str) -> dict[str, int]:
+    """header, records, footer; the footer counts come from the same transaction as the records."""
+    with path.open("x", encoding="utf-8") as f:
+        f.write(json.dumps(header, sort_keys=True) + "\n")
+        for record in _records(tx, attribute):
+            f.write(json.dumps(record, sort_keys=True) + "\n")
+        counts = _count_all(tx, attribute)
+        footer = {"rec": "footer", "counts": counts}
+        f.write(json.dumps(footer, sort_keys=True) + "\n")
+    return counts
+
+
+def read_manifest(export_dir: Path) -> dict:
+    """Parse manifest.json and verify the sha256 of every listed file; names the file, never contents."""
+    export_dir = Path(export_dir)
+    try:
+        manifest = json.loads((export_dir / "manifest.json").read_text("utf-8"))
+        files = manifest["files"]
+        if manifest["format"] != MANIFEST_FORMAT or not isinstance(files, dict):
+            raise ValueError
+        for key in ("project", "schema_version", "embedding", "counts"):
+            manifest[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RestoreFailed(
+            "manifest.json is missing or not a valid export manifest"
+        ) from None
+    for name, digest in files.items():
+        if Path(name).name != name or not (export_dir / name).is_file():
+            raise RestoreFailed(
+                f"export file {name!r} is missing or has an invalid name"
+            )
+        if _sha256(export_dir / name) != digest:
+            raise RestoreFailed(f"export file {name} fails its sha256 check")
+    return manifest
+
+
+def read_jsonl_header(path: Path) -> dict:
+    """The first line of data.jsonl, checked for format, schema_version and embedding."""
+    try:
+        with Path(path).open(encoding="utf-8") as f:
+            header = json.loads(f.readline())
+        if (
+            header["rec"] != "header"
+            or header["format"] != JSONL_FORMAT
+            or type(header["schema_version"]) is not int
+            or not isinstance(header["embedding"], dict)
+        ):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RestoreFailed("data.jsonl has no valid header") from None
+    return header
+
+
+def _dt(text):
+    return parse_server_datetime(text)
+
+
+def _note(repo, clean, r):
+    attrs = r["attrs"]
+    nid = attrs["note_id"]
+    repo.add_note(
+        nid,
+        NoteKind(r["kind"]),
+        clean(attrs["content"]),
+        valid_from=_dt(attrs["valid_from"]),
+        origin=Origin(attrs["origin"]),
+        embedding=attrs.get("embedding"),
+        external_refs=attrs.get("external_ref", ()),
+        recorded_at=_dt(attrs["recorded_at"]),
+    )
+    if "last_used_at" in attrs:
+        repo.touch_last_used(nid, _dt(attrs["last_used_at"]))
+
+
+_HANDLERS = {
+    "note": _note,
+    "concept": lambda repo, clean, r: repo.add_concept(clean(r["concept_name"])),
+    "mention": lambda repo, clean, r: repo.add_mention(r["note"], clean(r["concept"])),
+    "session": lambda repo, clean, r: repo.add_session(
+        r["session_id"], recorded_at=_dt(r["recorded_at"])
+    ),
+    "episode": lambda repo, clean, r: repo.add_episode(
+        r["episode_id"],
+        r["session_id"],
+        clean(r["transcript"]),
+        recorded_at=_dt(r["recorded_at"]),
+    ),
+    "derivation": lambda repo, clean, r: repo.add_derivation(
+        r["note"],
+        source_kind=SourceKind(r["source_kind"]),
+        source_id=r["source_id"],
+        extraction_version=r.get("extraction_version"),
+        model_id=r.get("model_id"),
+    ),
+    "link": lambda repo, clean, r: repo.add_link(
+        LinkKind(r["kind"]),
+        r["source"],
+        r["target"],
+        origin=Origin(r["origin"]),
+        recorded_at=_dt(r["recorded_at"]),
+    ),
+    "supersession": lambda repo, clean, r: repo.supersede(
+        r["newer"],
+        r["older"],
+        origin=Origin(r["origin"]),
+        recorded_at=_dt(r["recorded_at"]),
+    ),
+    "review": lambda repo, clean, r: repo.record_review(
+        r["note"],
+        Decision(r["decision"]),
+        decided_by=r["decided_by"],
+        decided_at=_dt(r["decided_at"]),
+    ),
+    "retraction": lambda repo, clean, r: repo.restore_retraction(
+        r["note"],
+        retracted_at=_dt(r["retracted_at"]),
+        retracted_by=r["retracted_by"],
+        reason=clean(r["reason"]) if "reason" in r else None,
+    ),
+}
+
+
+def load_jsonl(repo, path: Path, secret_filter) -> dict[str, int]:
+    """Replay data.jsonl through the repository (bound values, every text through the filter).
+
+    Returns the footer counts. Every write is idempotent, so replaying the same file changes nothing.
+    shortcut: one transaction per record; batch when exports reach 10^4 notes (EVAL-07).
+    """
+    footer = None
+    with Path(path).open(encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            if footer is not None:
+                raise RestoreFailed(f"line {n}: records after the footer")
+            try:
+                record = json.loads(line)
+                rec = record["rec"]
+                if n == 1:
+                    if rec != "header" or record["format"] != JSONL_FORMAT:
+                        raise ValueError
+                elif rec == "footer":
+                    footer = dict(record["counts"])
+                else:
+                    _HANDLERS[rec](repo, secret_filter.clean, record)
+            except (ValueError, KeyError, TypeError, FilterRefused):
+                raise RestoreFailed(f"line {n}: invalid or unknown record") from None
+    if footer is None:
+        raise RestoreFailed("export is truncated: no footer")
+    return footer
