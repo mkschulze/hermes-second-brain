@@ -116,6 +116,13 @@ def test_nul_is_stripped_not_stored(secret_filter, repo, db):
 # --- wire spy over the secret corpus (SAFE-01) ---
 
 
+def _fragment_survives(blob: str, secret: str, around: str) -> bool:
+    if secret in blob:
+        return True
+    grams = {secret[i : i + 8] for i in range(len(secret) - 7)}
+    return any(blob.count(g) > around.count(g) for g in grams)
+
+
 def test_no_corpus_secret_reaches_the_wire_or_storage(spy, secret_filter):
     repo, s, db = spy
     secrets = {secret for _, _, secret in SINGLE + SPLIT} | {
@@ -148,9 +155,18 @@ def test_no_corpus_secret_reaches_the_wire_or_storage(spy, secret_filter):
     assert s.log, "spy recorded nothing"
     query_blob = "\n".join(text for text, _ in s.log)
     value_blob = "\n".join(v for _, rows in s.log for v in strings(rows))
+    # The strict per-text check (4-grams against each source text) is the unit corpus test. Across
+    # one blob of all texts, short fragments recur between texts by design (an `sk-ant-` placeholder,
+    # quotes next to [REDACTED]), so here: no secret and no 8-char fragment of it beyond what the
+    # source texts already contain outside their secrets.
+    sources = "\n".join(
+        [text for _, text, _ in SINGLE + SPLIT]
+        + ["\n".join(p) for _, p, _ in SPLIT_WINDOWS]
+    )
     for secret in secrets:
-        assert not leaked(query_blob, secret)
-        assert not leaked(value_blob, secret)
+        around = sources.replace(secret, "")
+        for blob in (query_blob, value_blob):
+            assert not _fragment_survives(blob, secret, around)
     for text in written:
         if len(text) > 12:
             assert text not in query_blob  # free text travels only as a bound value
@@ -166,7 +182,7 @@ def test_no_corpus_secret_reaches_the_wire_or_storage(spy, secret_filter):
     )
     assert stored
     for secret in secrets:
-        assert not leaked(stored, secret)
+        assert not _fragment_survives(stored, secret, sources.replace(secret, ""))
 
 
 # --- log and traceback hygiene (D-13) ---
