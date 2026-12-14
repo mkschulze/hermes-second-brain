@@ -8,3 +8,6 @@ dist/
 
 # Claude Code agent worktrees (parallel GSD executors)
 .claude/worktrees/
+
+# Eval embedding cache (regenerable; never commit)
+.eval-cache/
