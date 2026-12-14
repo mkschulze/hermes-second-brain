@@ -2,6 +2,7 @@
 
 import pytest
 from secret_corpus import ANT
+
 from typedb_brain.core.identifiers import (
     Decision,
     LinkKind,
