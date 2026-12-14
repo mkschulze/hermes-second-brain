@@ -76,4 +76,4 @@ Note for Phase 2: its criterion 3 still lists NUL among byte-exact values and mu
 - Start the server and provision: `scripts/brain-up`.
 - Unit tests (no server): `uv run pytest`.
 - Integration tests (server up): `uv run --env-file .env pytest -m integration`, or equivalently `uv run pytest --load-brain-env -m integration`. The expected result is every test passed, with the #8061 canary reported as `1 xfailed`.
-- Before any version change: export every `hermes_memory_*` database (`brain export` arrives with INFR-03 in Phase 2). Then change `versions.toml`, the compose image line and the `pyproject.toml` driver pin together, and run both test commands. The unit test `tests/unit/test_infra.py` catches compose and pin drift.
+- Before any version change follow `docs/runbooks/rc-bump.md`: it starts with `uv run brain export --all`, before any pin or image change. `uv run pytest -m rehearsal` is the fresh-server check (throwaway containers, restore in both formats) and runs against the new image. Then run both test commands above. The unit test `tests/unit/test_infra.py` catches compose and pin drift.
