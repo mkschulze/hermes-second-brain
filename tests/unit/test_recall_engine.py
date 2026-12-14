@@ -256,3 +256,129 @@ def test_for_model_uses_the_calibrated_floors():
         RecallConfig().floor,
         RecallConfig().floor_low,
     )
+
+
+# --- Task 2: concept leg, seed gate, expansion, factors ---
+
+CONCEPT_ONLY = dataclasses.replace(BASE, concept=True)
+EXPAND_ONLY = dataclasses.replace(BASE, expansion=True)
+FULL = dataclasses.replace(BASE, concept=True, expansion=True)
+
+
+class SpyReader(StubReader):
+    """Records the names every concept_notes call received."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.concept_lookups = []
+
+    @contextlib.contextmanager
+    def snapshot(self):
+        with super().snapshot() as snap:
+            orig = snap.concept_notes
+            snap.concept_notes = lambda names: (
+                self.concept_lookups.append(list(names)) or orig(names)
+            )
+            yield snap
+
+
+def test_concept_names_must_match_at_word_boundaries():
+    reader = SpyReader(
+        [("a", 0.9)],
+        [note("a")],
+        concept_names=["uv", "umsatzsteuer"],
+        concept_to_notes={"umsatzsteuer": ["a"]},
+    )
+    run(reader, CONCEPT_ONLY, query="Umsatzsteuer-Voranmeldung mit uvicorn")
+    assert reader.concept_text == "umsatzsteuer-voranmeldung mit uvicorn"
+    assert reader.concept_lookups == [["umsatzsteuer"]]
+
+
+def test_hub_concepts_are_ignored_and_exactly_the_cap_is_kept():
+    reader = SpyReader(
+        [("a", 0.9)],
+        [note("a")],
+        concept_names=["steuer", "elster"],
+        mentions={"steuer": 21, "elster": 20},
+        concept_to_notes={"elster": ["a"]},
+    )
+    run(reader, CONCEPT_ONLY, query="steuer elster")
+    assert reader.concept_lookups == [["elster"]]
+
+
+def test_seed_gate_needs_concept_match_for_the_low_band():
+    notes = [note("lo"), note("hi"), note("far")]
+    rows = [("hi", 0.60), ("lo", 0.38)]
+    # lo is concept matched: seed; far has no cosine row: never a seed
+    reader = StubReader(
+        rows, notes, concept_names=["tax"], concept_to_notes={"tax": ["lo", "far"]}
+    )
+    assert set(ids(run(reader, CONCEPT_ONLY, query="tax"))) == {"hi", "lo"}
+    # without the concept match lo stays below the floor
+    assert ids(run(StubReader(rows, notes), CONCEPT_ONLY, query="tax")) == ["hi"]
+
+
+def test_two_legs_outrank_one():
+    reader = StubReader(
+        [("a", 0.80), ("b", 0.70)],
+        [note("a"), note("b")],
+        concept_names=["tax"],
+        concept_to_notes={"tax": ["b"]},
+    )
+    assert ids(run(reader, CONCEPT_ONLY, query="tax")) == ["b", "a"]
+
+
+def test_expansion_decays_per_hop_and_best_path_wins():
+    notes = [note(i) for i in ("s1", "s2", "n1", "n2")]
+    reader = StubReader(
+        [("s1", 0.9), ("s2", 0.5)],
+        notes,
+        links={"s1": ["n1"], "s2": ["n1"], "n1": ["n2", "s1"]},
+    )
+    result = run(reader, EXPAND_ONLY)
+    scores = {n.note_id: n.score for n in result.notes}
+    assert scores["s1"] == pytest.approx(1 / 61)  # fresh notes: every factor is 1.0
+    assert scores["n1"] == pytest.approx(0.6 / 61)  # via s1, the larger share
+    assert scores["n2"] == pytest.approx(0.36 / 61)
+    assert ids(result) == ["s1", "s2", "n1", "n2"]
+
+
+def test_shared_concept_adds_notes_at_hop_one_unless_hub():
+    reader = StubReader(
+        [("s1", 0.9)],
+        [note(i) for i in ("s1", "x", "y")],
+        note_to_concepts={"s1": ["small", "huge"]},
+        mentions={"small": 20, "huge": 21},
+        concept_to_notes={"small": ["s1", "x"], "huge": ["y"]},
+    )
+    result = run(reader, EXPAND_ONLY)
+    assert ids(result) == ["s1", "x"]
+    assert result.notes[1].score == pytest.approx(0.6 / 61)
+
+
+def test_expansion_off_makes_no_neighbour_call():
+    reader = StubReader([("s1", 0.9)], [note("s1")], links={"s1": ["n1"]})
+    run(reader, BASE)
+    assert "neighbours" not in reader.calls
+    assert "note_concepts" not in reader.calls
+
+
+def test_neighbours_alone_never_make_a_result():
+    reader = StubReader(
+        [("a", 0.40), ("b", 0.38)], [note(i) for i in "abn"], links={"a": ["n"]}
+    )
+    result = run(reader, FULL)
+    assert (result.notes, result.empty_reason) == ((), "no_seed")
+    assert "neighbours" not in reader.calls
+
+
+def test_factors_reorder_seeds():
+    # a_fact ranks first by cosine; at 400 days its recency (~0.61) drops it below the preference
+    reader = StubReader(
+        [("a_fact", 0.80), ("b_pref", 0.79)],
+        [
+            note("a_fact", kind="project_fact", age_days=400),
+            note("b_pref", kind="user_preference", age_days=400),
+        ],
+    )
+    assert ids(run(reader)) == ["b_pref", "a_fact"]

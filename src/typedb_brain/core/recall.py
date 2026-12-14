@@ -4,7 +4,10 @@ Pure Python over two ports (core/ports.py). No module or class state (D-14): the
 belong to the instance, the caller passes already_injected. The recall path never writes (D-15).
 """
 
+import math
+import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -12,7 +15,7 @@ from typing import Any
 
 from .boundary import threshold_literal
 from .budget import content_key, fill
-from .ports import Embedder, NoteDetails, NoteReader
+from .ports import Embedder, NoteDetails, NoteReader, NoteSnapshot
 from .rank import clamp, links_factor, rank_key, recency_factor, rrf, staleness_factor
 from .secrets import CleanText, ensure_clean
 
@@ -123,6 +126,81 @@ def _ms(start: float) -> float:
     return (time.perf_counter() - start) * 1000.0
 
 
+def _normalise(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).lower()
+
+
+def _concept_matches(
+    snap: NoteSnapshot, text: str, cfg: RecallConfig
+) -> tuple[dict[str, list[str]], dict[str, float], list[str]]:
+    """Notes matched by concept: note -> concept names, note -> rarity sum, hub concepts skipped.
+
+    The server matches by substring, so each name is re-checked at word boundaries here.
+    """
+    names = [
+        n
+        for n in dict.fromkeys(snap.concepts_in(text))
+        if (norm := _normalise(n))
+        and re.search(rf"(?<!\w){re.escape(norm)}(?!\w)", text)
+    ]
+    if not names:
+        return {}, {}, []
+    counts = snap.mention_counts(names)
+    hub = [n for n in names if counts.get(n, 0) > cfg.hub_cap]
+    used = [n for n in names if n not in hub]
+    by_note: dict[str, list[str]] = {}
+    rarity: dict[str, float] = {}
+    for concept, note_ids in snap.concept_notes(used).items() if used else ():
+        for note_id in note_ids:
+            by_note.setdefault(note_id, []).append(concept)
+            rarity[note_id] = rarity.get(note_id, 0.0) + 1 / math.log(
+                2 + counts.get(concept, 0)
+            )
+    return by_note, rarity, hub
+
+
+def _expand(
+    snap: NoteSnapshot, seed_rrf: dict[str, float], cfg: RecallConfig
+) -> tuple[dict[str, tuple[int, str, list[str], float]], list[str]]:
+    """Expansion-only notes: note -> (hop, via, path, score) on the best path, plus hub concepts skipped.
+
+    Link hops 1 and 2 from the top seeds (hop 2 only from the top 3), shared-concept hop 1; the score
+    is hop_decay ** hop times the reaching seed's RRF. A seed is never an expansion entry.
+    """
+    top = sorted(seed_rrf, key=lambda i: (-seed_rrf[i], i))[: cfg.max_seeds]
+    best: dict[str, tuple[int, str, list[str], float]] = {}
+
+    def offer(note_id: str, hop: int, via: str, path: list[str], seed: str) -> None:
+        score = cfg.hop_decay**hop * seed_rrf[seed]
+        if note_id not in seed_rrf and (
+            note_id not in best or score > best[note_id][3]
+        ):
+            best[note_id] = (hop, via, path, score)
+
+    hop1 = snap.neighbours(top)
+    for seed in top:
+        for n in sorted(hop1.get(seed, ())):
+            offer(n, 1, seed, [seed, n], seed)
+    top3 = top[:3]
+    mids = sorted({n for s in top3 for n in hop1.get(s, ()) if n not in seed_rrf})
+    hop2 = snap.neighbours(mids) if mids else {}
+    for seed in top3:
+        for mid in sorted(hop1.get(seed, ())):
+            for n in sorted(hop2.get(mid, ())):
+                offer(n, 2, mid, [seed, mid, n], seed)
+    seed_concepts = snap.note_concepts(top)
+    names = sorted({c for v in seed_concepts.values() for c in v})
+    counts = snap.mention_counts(names) if names else {}
+    hub = [n for n in names if counts.get(n, 0) > cfg.hub_cap]
+    used = [n for n in names if n not in hub]
+    for concept, note_ids in snap.concept_notes(used).items() if used else ():
+        for seed in top:
+            if concept in seed_concepts.get(seed, ()):
+                for n in sorted(note_ids):
+                    offer(n, 1, concept, [seed, n], seed)
+    return best, hub
+
+
 class RecallEngine:
     __slots__ = ("_config", "_embedder", "_reader")
 
@@ -152,6 +230,8 @@ class RecallEngine:
         t = time.perf_counter()
         vector = self._embedder.embed_query(query, context)
         timings["embed"] = _ms(t)
+        text = _normalise(query if context is None else f"{context}\n{query}")
+        text = text[-cfg.query_max_chars :]
 
         with self._reader.snapshot() as snap:
             t = time.perf_counter()
@@ -161,24 +241,40 @@ class RecallEngine:
             for note_id, c in rows:
                 if c >= cfg.floor_low:
                     cos[note_id] = max(c, cos.get(note_id, c))
-            seeds = sorted(
-                (i for i, c in cos.items() if c >= cfg.floor),
-                key=lambda i: (-cos[i], i),
+
+            matched: dict[str, list[str]] = {}
+            rarity: dict[str, float] = {}
+            if cfg.concept and cos:  # without a cosine row no note can become a seed
+                t = time.perf_counter()
+                matched, rarity, _hub = _concept_matches(snap, text, cfg)
+                timings["concept"] = _ms(t)
+            concept_rank = sorted(
+                (i for i in matched if i in cos),
+                key=lambda i: (-len(matched[i]), -rarity[i], i),
             )
+            seeds = {i for i, c in cos.items() if c >= cfg.floor} | set(concept_rank)
             if not seeds:
                 return done((), "no_seed")
-            t = time.perf_counter()
-            base = rrf({"vector": seeds}, {"vector": cfg.w_vector}, cfg.rrf_k)
-            details = snap.details(sorted(base))
+            vector_rank = sorted(seeds, key=lambda i: (-cos[i], i))
+            base = rrf(
+                {"vector": vector_rank, "concept": concept_rank},
+                {"vector": cfg.w_vector, "concept": cfg.w_concept},
+                cfg.rrf_k,
+            )
+            expanded: dict[str, tuple[int, str, list[str], float]] = {}
+            if cfg.expansion:
+                t = time.perf_counter()
+                expanded, _hub2 = _expand(snap, base, cfg)
+                timings["expand"] = _ms(t)
+            details = snap.details(sorted(set(base) | set(expanded)))
 
+        t = time.perf_counter()
         half_lives = {
             "project_fact": cfg.half_life_project_fact_days,
             "learned_workflow": cfg.half_life_learned_workflow_days,
         }
         scored: dict[str, _Scored] = {}
         for note_id, d in details.items():
-            if note_id not in base:
-                continue
             factors = (
                 recency_factor(d.kind, d.valid_from, request.now, half_lives),
                 staleness_factor(
@@ -186,7 +282,7 @@ class RecallEngine:
                 ),
                 links_factor(d.link_count),
             )
-            final = base[note_id]
+            final = base[note_id] if note_id in base else expanded[note_id][3]
             for f in factors:
                 final *= clamp(f, cfg.factor_min, cfg.factor_max)
             scored[note_id] = _Scored(d, final)
