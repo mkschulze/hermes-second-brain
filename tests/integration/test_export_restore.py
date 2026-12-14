@@ -12,9 +12,14 @@ from populate import populate
 from secret_corpus import ANT, leaked
 
 from typedb_brain import cli
+from typedb_brain.adapters.typedb import export
 from typedb_brain.adapters.typedb.connection import open_project
-from typedb_brain.adapters.typedb.errors import RestoreFailed
-from typedb_brain.adapters.typedb.export import count_instances, load_jsonl
+from typedb_brain.adapters.typedb.errors import ExportFailed, RestoreFailed
+from typedb_brain.adapters.typedb.export import (
+    count_instances,
+    export_project,
+    load_jsonl,
+)
 from typedb_brain.adapters.typedb.lifecycle import (
     create_project_db,
     restore_project_db,
@@ -97,6 +102,66 @@ def test_export_writes_a_private_checksummed_directory(
     assert manifest["schema_version"] == 1
     assert manifest["embedding"]["dim"] == 8
     assert sorted(manifest["files"]) == ["data.jsonl", "data.typedb", "schema.typeql"]
+
+
+def test_manifest_provenance_does_not_depend_on_the_current_directory(
+    settings, populated, tmp_path, monkeypatch
+):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(
+        elsewhere
+    )  # WR-05: versions.toml is found relative to the package
+    root = tmp_path / "exports"
+    assert run(settings, "export", populated, "--out", str(root)) == 0
+    manifest = json.loads((export_dir_of(root) / "manifest.json").read_text())
+    assert manifest["image"].startswith("typedb/typedb:3.16.0-rc1")
+    assert manifest["digest"].startswith("sha256:")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [None, "[driver]\nversion = '1'\n", "[server]\nimage = 'x'\n", "not = toml ["],
+)
+def test_unusable_pin_file_fails_before_anything_is_written(
+    driver, populated, tmp_path, text
+):
+    pin_file = tmp_path / "versions.toml"
+    if text is not None:
+        pin_file.write_text(text)
+    root = tmp_path / "exports"
+    with pytest.raises(ExportFailed, match="versions.toml"):
+        export_project(driver, TEST_NAMING, populated, root=root, pin_file=pin_file)
+    assert not root.exists() or list(root.iterdir()) == []
+
+
+def test_failed_export_removes_its_partial_directory(
+    driver, populated, tmp_path, monkeypatch
+):
+    def boom(*a, **k):
+        raise RuntimeError("secret-looking driver text")
+
+    monkeypatch.setattr(export, "_write_jsonl", boom)
+    with pytest.raises(ExportFailed, match=r"failed \(RuntimeError\)") as e:
+        export_project(driver, TEST_NAMING, populated, root=tmp_path)
+    assert "secret-looking" not in str(e.value)
+    assert (
+        list(tmp_path.iterdir()) == []
+    )  # the native files written before the failure are gone
+
+
+def test_failed_export_names_the_directory_when_it_cannot_remove_it(
+    driver, populated, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(export, "_write_jsonl", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(
+        export.shutil, "rmtree", lambda p: (_ for _ in ()).throw(OSError)
+    )
+    with pytest.raises(ExportFailed) as e:
+        export_project(driver, TEST_NAMING, populated, root=tmp_path)
+    [leftover] = tmp_path.iterdir()
+    assert str(leftover) in str(e.value)
+    assert "plaintext" in str(e.value)
 
 
 def test_export_never_reuses_a_directory(settings, populated, tmp_path):

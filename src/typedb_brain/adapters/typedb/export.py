@@ -8,6 +8,7 @@ import datetime as dtm
 import hashlib
 import json
 import os
+import shutil
 from dataclasses import asdict
 from importlib.metadata import version as dist_version
 from pathlib import Path
@@ -26,9 +27,11 @@ from ...core.secrets import FilterRefused
 from ...infra import pins
 from . import queries
 from .connection import inspect_project
-from .errors import RestoreFailed
+from .errors import ExportFailed, RestoreFailed, error_code
 from .values import parse_server_datetime
 
+# src/typedb_brain/adapters/typedb/export.py -> the repository root; never the current directory
+DEFAULT_PIN_FILE = Path(__file__).resolve().parents[4] / "versions.toml"
 DEFAULT_EXPORT_ROOT = Path.home() / ".local" / "share" / "typedb-brain" / "exports"
 MANIFEST_FORMAT = "typedb-brain-export/1"
 JSONL_FORMAT = "typedb-brain-jsonl/1"
@@ -70,16 +73,47 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def export_project(driver, naming, slug: str, *, root: Path | None = None) -> Path:
+def _server_pin(pin_file: Path) -> dict:
+    """image and digest from versions.toml, checked before anything is written."""
+    try:
+        server = pins.load(pin_file)["server"]
+        pin = {k: server[k] for k in ("image", "digest")}
+        if not all(isinstance(v, str) and v for v in pin.values()):
+            raise ValueError
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ):  # tomllib.TOMLDecodeError is a ValueError
+        raise ExportFailed(
+            f"{pin_file} is missing or has no [server] image and digest; "
+            "the export manifest records what built the snapshot"
+        ) from None
+    return pin
+
+
+def export_project(
+    driver,
+    naming,
+    slug: str,
+    *,
+    root: Path | None = None,
+    pin_file: Path | None = None,
+) -> Path:
     """Write a fresh 0700 directory holding schema.typeql, data.typedb and manifest.json; return it.
 
     Never overwrites: the directory name carries a UTC timestamp with microseconds and is created
     exclusively. The JSONL copy and the manifest counts come from one READ transaction taken right
-    after the native export, so run it while the project is idle.
+    after the native export, so run it while the project is idle. versions.toml (default: the one
+    next to the package's repository root, not the current directory) is validated before anything
+    is written. If the export fails, the directory this call created is removed again; if that fails
+    too, the error names it, because it holds plaintext.
     """
     meta = inspect_project(
         driver, naming, slug
     )  # missing or uninitialised raises; never creates
+    server_pin = _server_pin(pin_file if pin_file is not None else DEFAULT_PIN_FILE)
     base = Path(root) if root is not None else DEFAULT_EXPORT_ROOT
     # shortcut: umask is process-wide; fine for the CLI, the plugin must never call export
     old = os.umask(0o077)
@@ -88,45 +122,58 @@ def export_project(driver, naming, slug: str, *, root: Path | None = None) -> Pa
         stamp = dtm.datetime.now(dtm.UTC).strftime("%Y%m%dT%H%M%S%fZ")
         out = base / f"{meta.db_name}-{stamp}"
         out.mkdir(mode=0o700)  # exist_ok False: a directory is never reused
-        driver.databases.get(meta.db_name).export_to_file(
-            str(out / "schema.typeql"), str(out / "data.typedb"), FileCompression.ZSTD
-        )
-        sv = driver.server_version()
-        header = {
-            "rec": "header",
-            "format": JSONL_FORMAT,
-            "project": slug,
-            "schema_version": meta.schema_version,
-            "server": sv.version,
-            "driver": dist_version("typedb-driver"),
-            "embedding": asdict(meta.embedding),
-        }
-        with driver.transaction(meta.db_name, TransactionType.READ) as tx:
-            counts = _write_jsonl(
-                tx, out / "data.jsonl", header, meta.embedding.attribute
-            )
-        files = {name: _sha256(out / name) for name in (*NATIVE_FILES, "data.jsonl")}
-        pin_file = Path("versions.toml")
-        server_pin = pins.load(pin_file)["server"] if pin_file.exists() else {}
-        manifest = {
-            "format": MANIFEST_FORMAT,
-            "project": slug,
-            "db_name": meta.db_name,
-            "created_at": dtm.datetime.now(dtm.UTC).isoformat(),
-            "server": {"distribution": sv.distribution, "version": sv.version},
-            "driver_version": dist_version("typedb-driver"),
-            "image": server_pin.get("image"),
-            "digest": server_pin.get("digest"),
-            "schema_version": meta.schema_version,
-            "embedding": asdict(meta.embedding),
-            "counts": counts,
-            "files": files,
-        }
-        with (out / "manifest.json").open("x", encoding="utf-8") as f:
-            json.dump(manifest, f, indent=2, sort_keys=True)
+        try:
+            _export_into(driver, meta, slug, out, server_pin)
+        except Exception as e:  # noqa: BLE001 - any failure leaves a partial plaintext directory
+            code = error_code(e)
+            try:
+                shutil.rmtree(out)
+            except OSError:
+                raise ExportFailed(
+                    f"export of {meta.db_name} failed ({code}); partial plaintext output "
+                    f"remains in {out}: delete it"
+                ) from None
+            raise ExportFailed(
+                f"export of {meta.db_name} failed ({code}); the partial output was removed"
+            ) from None
     finally:
         os.umask(old)
     return out
+
+
+def _export_into(driver, meta, slug: str, out: Path, server_pin: dict) -> None:
+    driver.databases.get(meta.db_name).export_to_file(
+        str(out / "schema.typeql"), str(out / "data.typedb"), FileCompression.ZSTD
+    )
+    sv = driver.server_version()
+    header = {
+        "rec": "header",
+        "format": JSONL_FORMAT,
+        "project": slug,
+        "schema_version": meta.schema_version,
+        "server": sv.version,
+        "driver": dist_version("typedb-driver"),
+        "embedding": asdict(meta.embedding),
+    }
+    with driver.transaction(meta.db_name, TransactionType.READ) as tx:
+        counts = _write_jsonl(tx, out / "data.jsonl", header, meta.embedding.attribute)
+    files = {name: _sha256(out / name) for name in (*NATIVE_FILES, "data.jsonl")}
+    manifest = {
+        "format": MANIFEST_FORMAT,
+        "project": slug,
+        "db_name": meta.db_name,
+        "created_at": dtm.datetime.now(dtm.UTC).isoformat(),
+        "server": {"distribution": sv.distribution, "version": sv.version},
+        "driver_version": dist_version("typedb-driver"),
+        "image": server_pin["image"],
+        "digest": server_pin["digest"],
+        "schema_version": meta.schema_version,
+        "embedding": asdict(meta.embedding),
+        "counts": counts,
+        "files": files,
+    }
+    with (out / "manifest.json").open("x", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, sort_keys=True)
 
 
 def _docs(tx, query: str) -> list[dict]:
