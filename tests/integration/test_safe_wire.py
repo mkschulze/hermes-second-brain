@@ -142,7 +142,8 @@ def test_no_corpus_secret_reaches_the_wire_or_storage(spy, secret_filter):
     for i, text in enumerate([t for _, t, _ in SINGLE][:10]):
         clean = secret_filter.clean(text)
         written.append(clean)
-        assert repo.add_mention("n0", clean)
+        # masked texts can coincide, and a replayed mention returns False (IN-06)
+        repo.add_mention("n0", clean)
 
     assert s.log, "spy recorded nothing"
     query_blob = "\n".join(text for text, _ in s.log)
