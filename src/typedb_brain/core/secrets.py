@@ -195,7 +195,7 @@ _FAMILIES = (
     ),
     _family(
         "uri-credentials",
-        r"://[^/\s:@]*:[^\s'\"]{3,}@",
+        r"://[^/\s:@]*:\S{3,}@",
         body_rule=False,
         squash=False,
     ),

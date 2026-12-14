@@ -320,5 +320,35 @@ SPLIT += [
 # Finding 4: a JWT split across two window parts (no separator-stripping family covers it).
 SPLIT_WINDOWS.append(("jwt", [JWT[: len(JWT) // 2], JWT[len(JWT) // 2 :]], JWT))
 
+# A quote inside a URI password must never cause a complete miss (regression of the first fix).
+_URI_SQ_PW = draw(LETTERS, 4) + "'" + draw(DIGITS, 3) + draw(LETTERS, 4)
+_URI_DQ_PW = draw(LETTERS, 4) + '"' + draw(DIGITS, 3) + draw(LETTERS, 4)
+_URI_QUOTE_AT_PW = (
+    draw(LETTERS, 3) + "'" + draw(DIGITS, 2) + "@" + draw(LETTERS, 4) + "/x9"
+)
+
+SINGLE += [
+    (
+        "uri-password-single-quote",
+        f"mysql://app:{_URI_SQ_PW}@db.internal/x",
+        _URI_SQ_PW,
+    ),
+    (
+        "uri-password-double-quote",
+        f"mysql://app:{_URI_DQ_PW}@db.internal/x",
+        _URI_DQ_PW,
+    ),
+    (
+        "uri-password-quote-and-at",
+        f"mysql://app:{_URI_QUOTE_AT_PW}@db.internal/x",
+        _URI_QUOTE_AT_PW,
+    ),
+    (
+        "uri-password-quote-and-at-tail",
+        f"mysql://app:{_URI_QUOTE_AT_PW}@db.internal/x",
+        _URI_QUOTE_AT_PW.split("@")[1],
+    ),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
