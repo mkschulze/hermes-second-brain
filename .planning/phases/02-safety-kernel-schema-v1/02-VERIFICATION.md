@@ -1,6 +1,6 @@
 ---
 phase: 02-safety-kernel-schema-v1
-verified: 2026-12-14T12:00:00Z
+verified: 2026-12-14T13:00:00Z
 status: passed
 score: 5/5 must-haves verified
 covered_files:
@@ -32,7 +32,8 @@ covered_files:
   - "src/typedb_brain/core/identifiers.py"
   - "src/typedb_brain/core/project.py"
   - "src/typedb_brain/core/secrets.py"
-covered_digest: "v4:sha256:640568e14b41dfabf7743546b6c582fe63d368aded145045bb339995e3d48d14"
+  - "src/typedb_brain/infra/settings.py"
+covered_digest: "v4:sha256:c409a2f083d80051bd5af6f596efb3a08c2c87ce28429c879a40d074868aea9c"
 behavior_unverified: 0
 overrides_applied: 0
 ---
@@ -42,7 +43,7 @@ overrides_applied: 0
 **Phase Goal:** Every write into a project database is safe by design. Secrets are filtered, values are bound and identifiers are allow-listed. Each project has its own database, and a versioned schema never overwrites knowledge.
 **Verified:** 2026-12-14
 **Status:** passed
-**Re-verification:** No, initial verification
+**Re-verification:** Yes, regenerated after commit 02930c5 (lifecycle cleanup re-check, settings error text); previous result passed 5/5, no gaps
 
 ## Goal Achievement
 
@@ -89,7 +90,7 @@ Not applicable beyond the write path: there is no render layer. Write path trace
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Unit suite | `uv run pytest -q` | 447 passed | PASS |
+| Unit suite | `uv run pytest -q` | 448 passed | PASS |
 | Integration suite (shared server, `test_` databases only) | `uv run pytest --load-brain-env -m integration` | 160 passed, 1 xfailed (the strict #8061 canary, expected) | PASS |
 | Fresh-server rehearsal | `uv run pytest -m rehearsal` | 1 passed; no `brain-rehearsal-*` container left | PASS |
 | Lint | `uv run ruff check src tests` | All checks passed | PASS |
@@ -125,6 +126,13 @@ None blocking. `grep` for TBD/FIXME/XXX in `src`, `tests` and `docs` finds nothi
 ### Human Verification Required
 
 None.
+
+### Re-verification after commit 02930c5
+
+- **`lifecycle.create_project_db` cleanup (T-02-15, criteria 1 and 2/ISOL-01):** before deleting a database after a failed init, the code now opens a READ transaction and re-reads `brain_meta`. If a concurrent init completed it, the database is left in place and `InitFailed` is raised. The `except InitFailed: raise` clause keeps that exit from being rewrapped as a failed cleanup. A failed re-read falls into the existing "removing it failed" path, which also leaves the database, so every error path errs toward keeping data. Still the single creator; the structural test passes. Residual (accepted as AR-04 in 02-SECURITY.md): a sub-millisecond window between the check and the delete. The new branch has no dedicated test; the existing concurrent-init and failed-cleanup tests still pass.
+- **`infra/settings.py`:** the not-loopback error no longer echoes the address (a malformed `user:pw@host` value can carry a password); `_host` removed; the loopback check is unchanged. A regression test was added in `tests/unit/test_provision.py`. This tightens SAFE-01's no-secret-in-output intent and does not affect the five criteria.
+- Re-run: `uv run pytest -q` 448 passed; `uv run pytest --load-brain-env -m integration` 160 passed, 1 xfailed (the #8061 canary); `ruff` clean. Rehearsal not re-run (as instructed); no container left.
+- `02-SECURITY.md` exists: `threats_open: 0`, 31 threats, T-02-15 closed with accepted residual AR-04.
 
 ### Notes for the user
 
