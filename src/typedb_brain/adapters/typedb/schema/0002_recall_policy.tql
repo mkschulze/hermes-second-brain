@@ -1,0 +1,12 @@
+define
+  fun is_approved($n: note) -> { note }:
+    match
+      { $n isa project_fact; } or { $n isa learned_workflow; } or { review (note: $n) has decision "accepted"; };
+      not { review (note: $n) has decision "rejected"; };
+      not { retraction (note: $n); };
+    return { $n };
+  fun is_recallable($n: note) -> { note }:
+    match
+      let $a in is_approved($n);
+      not { supersession (older: $n, newer: $m); let $b in is_approved($m); };
+    return { $n };

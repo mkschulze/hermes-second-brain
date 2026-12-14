@@ -259,6 +259,14 @@ def test_schema_enums_match_the_allow_lists():
     } | {"supersession"}
 
 
+def test_policy_migration_defines_only_functions():
+    text = (_PKG / "adapters/typedb/schema/0002_recall_policy.tql").read_text()
+    assert "fun is_approved" in text and "fun is_recallable" in text
+    assert "__EMBEDDING_DIM__" not in text
+    declared = re.findall(r"^\s*(attribute|entity|relation)\b", text, re.MULTILINE)
+    assert declared == []
+
+
 def test_repository_cleans_every_free_text_parameter():
     tree = ast.parse((_PKG / "adapters/typedb/repository.py").read_text())
     [cls] = [
