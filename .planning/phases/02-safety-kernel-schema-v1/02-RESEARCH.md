@@ -538,17 +538,24 @@ Export queries used (all verified): `match $n isa! $t; $t sub note; fetch { "kin
 | A9 | The Phase 1 helpers keep the names in 01-01-PLAN.md (`bindable_text`, `bindable_key`, `threshold_literal`, `Settings`, `connect`, `Scratch`) | Structure | Low: planner must align when 01-02/01-03 land |
 | A10 | Concept `mention`s of a retracted note should stay or go is undecided | Retraction | Low: Phase 5 decision |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **NUL: success criterion 3 says "NUL ... stored and read back byte-exact".**
    - Known: impossible through this driver (Phase 1 F2); Phase 1 decided strip (free text) / reject (keys).
    - Recommendation: the Phase 2 test asserts the documented behaviour (stripped, not byte-exact) and the ROADMAP wording is read as "bound parameters, with NUL handled at the boundary". Mention to the user at verification.
+   - RESOLVED: 02-CONTEXT.md "Decided autonomously" [NUL] keeps the Phase 1 behaviour (docs/driver-facts.md F2: stripped from free text, rejected in keys); 02-04 asserts it and flags the ROADMAP wording at verification.
 2. **Recall policy functions in Phase 2 or 3?** Recommendation: Phase 3 as migration `0002_policy_functions.tql` (F14 proved the shape works). Phase 2 should still ship a **test-only** migration `0002` (additive attribute + `fun`) run on a populated DB to prove the runner. Cheap, and it exercises "migrate without wiping".
+   - RESOLVED: 02-CONTEXT.md "Decided autonomously" [Migrations]: a test-only 0002 proves the runner in 02-03; recall policy functions ship in Phase 3 as their own migration.
 3. **Is `brain restore` a second database creator?** ISOL-01 says "no other code path creates databases". `import_from_file` creates one. Recommendation: treat `lifecycle.py` (init + restore) as the single creator, same naming policy, and word the structural test as "only `lifecycle.py` references `databases.create`/`import_from_file`".
+   - RESOLVED: 02-CONTEXT.md "CLI and database lifecycle": only lifecycle.py creates databases, covering init and restore, with the same naming policy and a structural test (02-02, 02-05).
 4. **Over-redaction tolerance.** The prototype still changes the contrived benign sentence `pa-ra-graph and pa-th-finder are normal words, as is al-ready a-lot` (squash pass). Fail-closed bias says accept; the planner should keep it as a documented expected change or tighten (e.g. require a digit in the squashed body). PII (tax IDs, IBAN) is **not** covered by a secret filter and is out of scope here; note for TaxOn.
+   - RESOLVED: 02-CONTEXT.md "Secret filter": tighter matching (a key body must contain a digit or symbol, squashed pass included) with a documented accepted-false-negative list; credentials only, no PII patterns (02-01).
 5. **Cross-turn splits already stored.** `redact_window` protects extraction windows and any caller that passes `[previous_tail, current]`. A per-turn episode written before the second half arrives can hold the first half (halves are only matched when a pattern or the squash join sees enough of them). Phase 4 (`sync_turn`) must pass a rolling tail and, on a span that reaches into the previous episode, redact that episode (episode `transcript` is updatable). Phase 2 only provides the primitive and the corpus.
+   - RESOLVED: hand-off to Phase 4 (sync_turn passes a rolling tail to redact_window, 02-CONTEXT.md Specific Ideas); Phase 2 ships the primitive and the corpus (02-01).
 6. **Default `brain init` flags.** Recommend `--embedding-model`, `--dim`, `--doc-prefix`, `--query-prefix` with defaults from one `DEFAULT_EMBEDDING` constant (A3).
+   - RESOLVED: 02-CONTEXT.md "Claude's Discretion" (CLI flags, default embedding constant per A3): 02-02 defines DEFAULT_EMBEDDING, 02-03 adds the four init flags.
 7. **RC-bump enforcement.** Runbook + `manifest.json` (server version, driver version, digest from `versions.toml`, per-type counts, sha256 of files) is the minimum. An optional guard (`scripts/brain-up` refusing a digest change without a matching manifest) is discretionary.
+   - RESOLVED: 02-CONTEXT.md "Decided autonomously" [Export]: docs/runbooks/rc-bump.md plus manifest.json, no brain-up guard (02-05, 02-06).
 
 ## Environment Availability
 
