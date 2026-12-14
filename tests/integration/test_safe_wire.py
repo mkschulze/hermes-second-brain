@@ -8,13 +8,14 @@ import traceback
 import pytest
 from conftest import TEST_EMBEDDING, TEST_NAMING, Scratch
 from secret_corpus import ANT, SINGLE, SPLIT, SPLIT_WINDOWS, leaked
-from test_bound_params import PAYLOADS
 from typedb.driver import TransactionType, TypeDBDriverException
 
 from typedb_brain.adapters.typedb.connection import open_project
 from typedb_brain.adapters.typedb.errors import WriteFailed
 from typedb_brain.adapters.typedb.repository import Repository, run_write
 from typedb_brain.core.identifiers import NoteKind, Origin
+
+from .test_bound_params import PAYLOADS
 
 pytestmark = pytest.mark.integration
 
