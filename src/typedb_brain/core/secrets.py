@@ -230,7 +230,7 @@ _FAMILIES = (
     ),
     _family(
         "bearer",
-        r"(?i)\b(?:bearer|token)\s+(?P<body>(?:[A-Za-z0-9._~+/=%-]|[|:](?!//)(?!(?:bearer|token)\s)){24,512})",
+        r"(?i)\b(?:bearer|token)\s+(?P<body>(?:(?!\b(?:bearer|token)\s)(?:[A-Za-z0-9._~+/=%|-]|:(?!//))){24,512})",
         body_rule=True,
         squash=False,
     ),

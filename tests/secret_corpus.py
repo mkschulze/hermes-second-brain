@@ -524,6 +524,12 @@ SINGLE += [
     ("bearer-pipe-nested-token", f"Bearer {_BA}|token {_BB} end", _BB),
     ("token-colon-nested-token", f"token {_BA}:token {_BB} end", _BB),
     ("bearer-pipe-nested-first", f"Bearer {_BA}|Bearer {_BB} end", _BA),
+    # any non-word delimiter inside the body, not only | and :
+    ("bearer-slash-nested", f"Bearer {_BA}/Bearer {_BB} end", _BB),
+    ("bearer-equals-nested", f"Bearer {_BA}=Bearer {_BB} end", _BB),
+    ("bearer-dot-nested", f"Bearer {_BA}.Bearer {_BB} end", _BB),
+    ("bearer-dash-nested", f"Bearer {_BA}-token {_BB} end", _BB),
+    ("bearer-pipe-auth-token", f"Bearer {_BA}|auth-token {_BB} end", _BB),
 ]
 
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
