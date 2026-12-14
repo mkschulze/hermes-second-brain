@@ -55,7 +55,7 @@ Plans:
   3. The injection tests pass. Text containing quotes, backslashes, NUL and TypeQL payloads is stored and read back byte-exact through bound parameters. A database name, type label or link kind that is not on the allow-list is rejected before any query is sent.
   4. Stored knowledge keeps its history. Notes carry UTC `valid_from` and `recorded_at`. A supersession leaves the older note intact, and only `last_used_at` can change. `external_ref` IDs are stored but never dereferenced. `brain_meta` records the embedding model id, dimension and prefix config, and opening a database with a mismatched embedding config or `schema_version` is refused.
   5. User can export a project database (native and JSONL) and restore it on a fresh server with identical counts. The RC-bump runbook requires an export before any version change.
-**Plans**: 5/6 plans executed
+**Plans**: 6/6 plans executed
 
 Plans:
 **Wave 1**
@@ -70,7 +70,7 @@ Plans:
 - [x] 02-05-PLAN.md — `brain export` (native + JSONL + checksummed manifest) and `brain restore` in both formats through the single creator (wave 3)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 02-06-PLAN.md — Fresh-server rehearsal on throwaway containers with the real console script, RC-bump runbook with export first (wave 4)
+- [x] 02-06-PLAN.md — Fresh-server rehearsal on throwaway containers with the real console script, RC-bump runbook with export first (wave 4)
 **Research**: Needed (`--research-phase`). Topics: exact TypeQL for idempotent `put`, export/import CLI on the RC, and schema room for the purge exception (retract tombstone vs `brain purge`).
 
 ### Phase 3: Recall Engine & Dev Baseline
@@ -133,7 +133,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
-| 2. Safety Kernel & Schema v1 | 5/6 | In Progress | - |
+| 2. Safety Kernel & Schema v1 | 6/6 | In Progress | - |
 | 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
