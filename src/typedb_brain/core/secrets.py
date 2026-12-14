@@ -10,6 +10,8 @@ is not masked; the price is a documented list of accepted false negatives in tes
 Phase 3's embedder and Phase 5's extractor must call ensure_clean on their text arguments too.
 """
 
+import bisect
+import itertools
 import os
 import re
 from collections.abc import Callable, Iterable, Sequence
@@ -281,13 +283,23 @@ def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
     return spans
 
 
+def _exact_spans(sq: str, idx: list[int], exact: Iterable[str]) -> list[Span]:
+    """Known secret values, found in the separator-free text so a split or interleaved one is caught."""
+    spans = []
+    for value in exact:
+        v = _strip(value)[0]
+        if len(v) < 8:
+            continue
+        pos = sq.find(v)
+        while pos != -1:
+            spans.append((idx[pos], idx[pos + len(v) - 1] + 1))
+            pos = sq.find(v, pos + 1)
+    return spans
+
+
 def _spans(text: str, exact: Iterable[str]) -> list[Span]:
     sq, idx = _strip(text)
-    spans = _direct_spans(text) + _squashed_spans(sq, idx)
-    for value in exact:
-        if len(value) >= 8:
-            spans += [m.span() for m in re.finditer(re.escape(value), text)]
-    return spans
+    return _direct_spans(text) + _squashed_spans(sq, idx) + _exact_spans(sq, idx, exact)
 
 
 def _merge(spans: Iterable[Span]) -> list[Span]:
@@ -318,8 +330,18 @@ def redact_window(parts: Sequence[str], exact: Iterable[str] = ()) -> list[str]:
     Phase 4 passes [previous_tail, current] here (02-CONTEXT.md Specific Ideas); Phase 2 provides
     the primitive only.
     """
+    exact = tuple(exact)
     joined = "\n\n".join(parts)
-    spans = _merge(_spans(joined, tuple(exact)))
+    spans = _spans(joined, exact)
+    # direct families over the parts glued together, so a JWT cut at a chunk edge still matches;
+    # a glued offset maps back to the joined text by the two-character separators before its part
+    ends = list(itertools.accumulate(len(p) for p in parts))
+
+    def shift(p: int) -> int:
+        return p + 2 * bisect.bisect_right(ends, p)
+
+    spans += [(shift(s), shift(e - 1) + 1) for s, e in _direct_spans("".join(parts))]
+    spans = _merge(spans)
     out, offset = [], 0
     for part in parts:
         lo, hi = offset, offset + len(part)

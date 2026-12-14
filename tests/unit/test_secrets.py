@@ -166,3 +166,21 @@ def test_env_secret_values_picks_long_secret_named_values():
         "SHORT_TOKEN": "abc",
     }
     assert sorted(env_secret_values(env)) == sorted([long1, long2])
+
+
+def test_exact_value_split_across_window_parts_is_masked_in_every_part():
+    v = draw(ALNUM, 24)
+    parts = [v[:12], v[12:]]
+    for out in (
+        redact_window(parts, [v]),
+        make(exact_values=lambda: [v]).clean_window(parts),
+    ):
+        assert not any(leaked(p, v) for p in out)
+        assert not any(v[:8] in p or v[-8:] in p for p in out)
+
+
+def test_exact_value_with_interleaved_separators_is_masked():
+    v = draw(ALNUM, 24)
+    zw = chr(0x200B)
+    out = make(exact_values=lambda: [v]).clean(f"x {v[:12]}{zw}{v[12:]} y")
+    assert not leaked(out, v) and v[:8] not in out and v[-8:] not in out

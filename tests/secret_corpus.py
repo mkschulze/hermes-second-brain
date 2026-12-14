@@ -317,5 +317,8 @@ SPLIT += [
     ),
 ]
 
+# Finding 4: a JWT split across two window parts (no separator-stripping family covers it).
+SPLIT_WINDOWS.append(("jwt", [JWT[: len(JWT) // 2], JWT[len(JWT) // 2 :]], JWT))
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
