@@ -11,8 +11,9 @@ from pathlib import Path
 from typedb.driver import TransactionType, TypeDBDriverException
 
 from ...core.project import EmbeddingConfig, NamePolicy
+from ...core.secrets import SecretFilter
 from . import export, migrate, queries
-from .connection import inspect_project, read_meta
+from .connection import inspect_project, open_project, read_meta
 from .errors import (
     InitFailed,
     NotInitialised,
@@ -20,6 +21,7 @@ from .errors import (
     RestoreFailed,
     error_code,
 )
+from .repository import Repository
 from .values import UtcDatetime, utc_now
 
 
@@ -83,12 +85,15 @@ def restore_project_db(
     export_dir: Path,
     *,
     fmt: str = "native",
+    secret_filter: SecretFilter | None = None,
 ) -> str:
     """Create hermes_memory_<slug> from an export directory; never overwrites, never deletes.
 
-    A restored database whose counts differ stays in place for a person to inspect.
+    native imports data.typedb; jsonl creates the project through create_project_db and replays
+    data.jsonl through the repository. A restored database whose counts differ stays in place
+    for a person to inspect.
     """
-    if fmt != "native":
+    if fmt not in ("native", "jsonl"):
         raise ValueError("fmt must be 'native' or 'jsonl'")
     name = naming.db_name(slug)  # ValueError before any driver call
     export_dir = Path(export_dir)
@@ -97,9 +102,17 @@ def restore_project_db(
     manifest = export.read_manifest(
         export_dir
     )  # every sha256, before anything is created
-    missing = [f for f in export.NATIVE_FILES if f not in manifest["files"]]
+    needed = export.NATIVE_FILES if fmt == "native" else ("data.jsonl",)
+    missing = [f for f in needed if f not in manifest["files"]]
     if missing:
         raise RestoreFailed(f"manifest does not list {', '.join(missing)}")
+    if fmt == "jsonl":
+        return _restore_jsonl(driver, naming, slug, export_dir, secret_filter)
+    try:
+        attribute = manifest["embedding"]["attribute"]
+        queries.count_owned(attribute)  # shape check before a database exists
+    except (KeyError, TypeError, ValueError):
+        raise RestoreFailed("manifest has an invalid embedding config") from None
     try:
         # schema as a string, not a path (P2 Pitfall 10); [SYR8] leaves no partial database
         driver.databases.import_from_file(
@@ -109,9 +122,32 @@ def restore_project_db(
         )
     except TypeDBDriverException as e:
         raise RestoreFailed(f"import of {name} failed ({error_code(e)})") from None
-    counts = export.count_instances(driver, name, manifest["embedding"]["attribute"])
-    _check_counts(name, counts, manifest["counts"])
+    _check_counts(
+        name, export.count_instances(driver, name, attribute), manifest["counts"]
+    )
     inspect_project(driver, naming, slug)  # brain_meta is there and readable
+    return name
+
+
+def _restore_jsonl(driver, naming, slug, export_dir, secret_filter) -> str:
+    path = export_dir / "data.jsonl"
+    header = export.read_jsonl_header(path)
+    if header["schema_version"] != queries.SCHEMA_VERSION:
+        raise RestoreFailed(
+            f"export has schema_version {header['schema_version']}; "
+            f"this code expects {queries.SCHEMA_VERSION}"
+        )
+    try:
+        embedding = EmbeddingConfig(**header["embedding"])
+    except (TypeError, ValueError):
+        raise RestoreFailed(
+            "data.jsonl header has an invalid embedding config"
+        ) from None
+    name = create_project_db(driver, naming, slug, embedding)  # the one creator (D-07)
+    repo = Repository(driver, open_project(driver, naming, slug, embedding=embedding))
+    footer = export.load_jsonl(repo, path, secret_filter or SecretFilter())
+    counts = export.count_instances(driver, name, embedding.attribute)
+    _check_counts(name, counts, footer)
     return name
 
 
