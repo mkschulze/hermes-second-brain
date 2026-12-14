@@ -245,5 +245,37 @@ BENIGN += [
     "the compass: north-north-east is fine",
 ]
 
+# Finding 3: password-only URIs, and passwords holding @ or / (matched up to the last @).
+_URI_ONLY_PW = drawd(ALNUM, 14)
+_URI_AT_PW = draw(LETTERS, 4) + "@" + draw(DIGITS, 3) + "/" + draw(LETTERS, 5)
+# Finding 7: PGP armor ends in "PRIVATE KEY BLOCK".
+_PGP_BODY = [draw(B64, 64) for _ in range(4)]
+PGP = (
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n"
+    + "\n".join(_PGP_BODY)
+    + "\n="
+    + draw(B64, 4)
+    + "\n-----END PGP PRIVATE KEY BLOCK-----"
+)
+
+SINGLE += [
+    (
+        "uri-password-only",
+        f"redis://:{_URI_ONLY_PW}@cache.internal:6379/0",
+        _URI_ONLY_PW,
+    ),
+    (
+        "uri-password-at-slash",
+        f"postgresql://app:{_URI_AT_PW}@db.internal/brain",
+        _URI_AT_PW,
+    ),
+    (
+        "uri-password-at-slash-tail",
+        f"postgresql://app:{_URI_AT_PW}@db.internal/brain",
+        _URI_AT_PW.split("@")[1],
+    ),
+    ("pgp-private-key", "key:\n" + PGP + "\nafter", "\n".join(_PGP_BODY)),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5

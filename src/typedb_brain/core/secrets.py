@@ -187,13 +187,13 @@ _FAMILIES = (
     ),
     _family(
         "pem",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
         body_rule=False,
         squash=False,
     ),
     _family(
         "uri-credentials",
-        r"://[^/\s:@]+:[^/\s@]{3,}@",
+        r"://[^/\s:@]*:[^\s'\"]{3,}@",
         body_rule=False,
         squash=False,
     ),
