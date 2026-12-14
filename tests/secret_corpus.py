@@ -516,5 +516,15 @@ SINGLE += [
     ("bearer-pipe-tail", f"Bearer {_BT}|{_BT_REST}", _BT_REST),
 ]
 
+# A bearer body stops before a nested bearer/token keyword, so the second credential is found.
+_BA, _BB = drawd(ALNUM, 30), drawd(ALNUM, 32)
+SINGLE += [
+    ("bearer-pipe-nested", f"Bearer {_BA}|Bearer {_BB} end", _BB),
+    ("bearer-colon-nested", f"Bearer {_BA}:Bearer {_BB} end", _BB),
+    ("bearer-pipe-nested-token", f"Bearer {_BA}|token {_BB} end", _BB),
+    ("token-colon-nested-token", f"token {_BA}:token {_BB} end", _BB),
+    ("bearer-pipe-nested-first", f"Bearer {_BA}|Bearer {_BB} end", _BA),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
