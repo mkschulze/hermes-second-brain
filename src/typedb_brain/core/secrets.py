@@ -231,7 +231,12 @@ def _is_separator(ch: str) -> bool:
 def _direct_spans(text: str) -> list[Span]:
     spans = []
     for fam in _FAMILIES:
-        for m in fam.regex.finditer(text):
+        pos = 0
+        # overlapping scan: resume one character after every match start, accepted or rejected, so a
+        # keyword swallowed as the value of an outer keyword ("credentials:" then "password: X") is
+        # still matched on its own
+        while m := fam.regex.search(text, pos):
+            pos = m.start() + 1
             body = m.groupdict().get("body")
             if (
                 fam.body_rule

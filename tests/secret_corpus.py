@@ -350,5 +350,26 @@ SINGLE += [
     ),
 ]
 
+# A keyword must not be swallowed as the value of an outer keyword (nested config, nested JSON).
+_NEST = [pw() for _ in range(7)]
+
+SINGLE += [
+    ("nest-yaml-credentials", f"credentials:\n  password: {_NEST[0]}", _NEST[0]),
+    ("nest-yaml-secrets", f"secrets:\n  db_password: {_NEST[1]}", _NEST[1]),
+    ("nest-prose-secret-is", f"the secret is password: {_NEST[2]}", _NEST[2]),
+    (
+        "nest-json-credentials",
+        '{"credentials": {"password": "' + _NEST[3] + '"}}',
+        _NEST[3],
+    ),
+    (
+        "nest-yaml-deep",
+        f"auth:\n  credentials:\n    password: {_NEST[4]}",
+        _NEST[4],
+    ),
+    ("nest-json-secrets", '{"secrets": {"api_key": "' + _NEST[5] + '"}}', _NEST[5]),
+    ("nest-env-token", f"token: password={_NEST[6]}", _NEST[6]),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
