@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "TypeDB-backed long-term memory for Hermes Agent"
 requires-python = ">=3.11,<3.15"
 dependencies = [
+    "fastembed==0.9.1",
     "typedb-driver==3.16.0rc0",
 ]
 
@@ -16,8 +17,10 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not integration and not rehearsal'"
+pythonpath = ["."]
+addopts = "-m 'not integration and not rehearsal and not model'"
 markers = [
+    "model: needs the embedding model in the local cache; fetch it with: uv run python -m eval.models fetch",
     "integration: needs the brain TypeDB server; start it with scripts/brain-up and run: uv run --env-file .env pytest -m integration",
     "rehearsal: starts throwaway TypeDB containers on free loopback ports (needs Docker); run: uv run pytest -m rehearsal",
 ]
