@@ -83,14 +83,14 @@ Plans:
   3. Developer can get a recall trace that explains, for each candidate note, why it was or was not injected (score components, or the filter that excluded it).
   4. The eval harness runs the dev set (≥100 queries) and reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate, cross-project leaks, injected chars and latency. The cross-project canary (note stored in project A, queried from project B) reports 0 leaks.
   5. The first dev baseline is recorded, and the target hit rate is set from it. The heldout set exists, sealed and never run. It has ≥60 queries, is split by session cluster, and has ≥10 queries per category.
-**Plans**: 13 plans
+**Plans**: 4/13 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 03-01-PLAN.md — Recall policy migration 0002 (is_approved / is_recallable) proven against a Python mirror at 64-300 links after the stats wait; schema-version test updates; v1 -> v2 upgrade
-- [ ] 03-02-PLAN.md — Local embedder: fastembed==0.9.1 (legitimacy checkpoint), CleanText-only port, config prefixes, offline load, explicit fetch, provider switch (hosted refused), FakeEmbedder
-- [ ] 03-03-PLAN.md — Pure RecallEngine: seed gate, concept leg, 1-2 hop expansion, RRF and factors, budget, already_injected, trace
-- [ ] 03-04-PLAN.md — Eval foundation (stdlib): fixture format and validator, metrics with intervals and pinned keys, compare, floor rule, seeded background, heldout seal and refusing loader
+- [x] 03-01-PLAN.md — Recall policy migration 0002 (is_approved / is_recallable) proven against a Python mirror at 64-300 links after the stats wait; schema-version test updates; v1 -> v2 upgrade
+- [x] 03-02-PLAN.md — Local embedder: fastembed==0.9.1 (legitimacy checkpoint), CleanText-only port, config prefixes, offline load, explicit fetch, provider switch (hosted refused), FakeEmbedder
+- [x] 03-03-PLAN.md — Pure RecallEngine: seed gate, concept leg, 1-2 hop expansion, RRF and factors, budget, already_injected, trace
+- [x] 03-04-PLAN.md — Eval foundation (stdlib): fixture format and validator, metrics with intervals and pinned keys, compare, floor rule, seeded background, heldout seal and refusing loader
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 03-05-PLAN.md — TypeDB reader with the S1 vector leg (parity vs numpy, READ-only, code-only errors) and `brain recall SLUG "query" [--trace]`
@@ -167,7 +167,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
-| 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
+| 3. Recall Engine & Dev Baseline | 4/13 | In Progress | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
