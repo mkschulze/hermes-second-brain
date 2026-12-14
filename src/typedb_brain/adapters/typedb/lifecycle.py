@@ -133,7 +133,9 @@ def restore_project_db(
     if missing:
         raise RestoreFailed(f"manifest does not list {', '.join(missing)}")
     if fmt == "jsonl":
-        return _restore_jsonl(driver, naming, slug, export_dir, secret_filter)
+        return _restore_jsonl(
+            driver, naming, slug, export_dir, secret_filter, manifest["counts"]
+        )
     attribute = manifest["embedding"]["attribute"]  # shape checked by read_manifest
     try:
         # schema as a string, not a path (P2 Pitfall 10); [SYR8] leaves no partial database
@@ -151,7 +153,9 @@ def restore_project_db(
     return name
 
 
-def _restore_jsonl(driver, naming, slug, export_dir, secret_filter) -> str:
+def _restore_jsonl(
+    driver, naming, slug, export_dir, secret_filter, manifest_counts: dict
+) -> str:
     path = export_dir / "data.jsonl"
     header = export.read_jsonl_header(path)
     if header["schema_version"] != queries.SCHEMA_VERSION:
@@ -170,6 +174,7 @@ def _restore_jsonl(driver, naming, slug, export_dir, secret_filter) -> str:
     footer = export.load_jsonl(repo, path, secret_filter or SecretFilter())
     counts = export.count_instances(driver, name, embedding.attribute)
     _check_counts(name, counts, footer)
+    _check_counts(name, counts, manifest_counts)  # the independent counts of the export
     return name
 
 

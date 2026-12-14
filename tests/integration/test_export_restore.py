@@ -470,6 +470,19 @@ def test_other_schema_version_is_refused_and_creates_nothing(
     assert not driver.databases.contains(TEST_NAMING.db_name(target_slug))
 
 
+def test_jsonl_restore_compares_against_the_manifest_counts(
+    driver, settings, populated, target_slug, tmp_path
+):
+    out = export_of(settings, populated, tmp_path)
+    manifest = json.loads((out / "manifest.json").read_text())
+    manifest["counts"]["concept"] += (
+        1  # the footer of data.jsonl still agrees with the data
+    )
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(RestoreFailed, match="differs from the export in: concept"):
+        restore_project_db(driver, TEST_NAMING, target_slug, out, fmt="jsonl")
+
+
 def test_unknown_restore_format_is_refused(driver, target_slug, tmp_path):
     with pytest.raises(ValueError):
         restore_project_db(driver, TEST_NAMING, target_slug, tmp_path, fmt="zip")
