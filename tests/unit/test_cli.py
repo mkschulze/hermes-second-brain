@@ -46,6 +46,8 @@ def clean_env(monkeypatch, tmp_path):
         ["init", "ok", "--dim", "70000"],
         ["init", "ok", "--embedding-model", ""],
         ["migrate", "Bad Slug"],
+        ["recall", "Bad Slug", "q"],
+        ["recall", "ok"],
         [],
     ],
 )
@@ -60,7 +62,28 @@ def test_help_exits_0_and_lists_subcommands(capsys):
         cli.main(["--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "init" in out and "migrate" in out
+    assert "init" in out and "migrate" in out and "recall" in out
+
+
+def test_recall_help_lists_trace(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["recall", "--help"])
+    assert exc.value.code == 0
+    assert "--trace" in capsys.readouterr().out
+
+
+def test_recall_dispatches_before_restore_and_closes_driver(monkeypatch):
+    driver, calls = DummyDriver(), []
+    monkeypatch.setattr(cli, "connect", lambda s, **k: driver)
+    monkeypatch.setattr(cli, "_recall", lambda *a: calls.append(a))
+    monkeypatch.setattr(
+        cli, "_restore", lambda *a: pytest.fail("recall must not run restore")
+    )
+    assert (
+        cli.main(["recall", "ok", "q"], settings=Settings("127.0.0.1:1", "u", "p")) == 0
+    )
+    assert len(calls) == 1 and calls[0][1].query == "q" and calls[0][1].trace is False
+    assert driver.closed
 
 
 def test_missing_settings_returns_1(clean_env, no_connect, capsys):
