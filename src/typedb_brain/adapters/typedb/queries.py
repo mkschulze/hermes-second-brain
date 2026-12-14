@@ -183,3 +183,81 @@ def initial_schema(embedding: EmbeddingConfig) -> str:
     if _SLOT in text:
         raise ValueError("embedding dimension placeholder left in the schema")
     return text
+
+
+# --- export, restore and counts (Plan 02-05) ---
+
+COUNTED_TYPES = (
+    *(k.value for k in NoteKind),
+    "concept",
+    "session",
+    "episode",
+    "brain_meta",
+    "session_episode",
+    "mention",
+    "derivation",
+    "review",
+    "retraction",
+    *(k.value for k in LinkKind),
+    "supersession",
+)
+_OWNED = re.compile(r"embedding(_[a-z0-9]+)?|external_ref|last_used_at")
+
+
+def count_query(type_label: str) -> str:
+    """Instances of exactly one type, counted through a bound variable (role-player pairs are not instances)."""
+    if type_label not in COUNTED_TYPES:
+        raise ValueError("not a counted type")
+    return f"match $x isa! {type_label}; reduce $total = count($x);"
+
+
+def count_owned(attribute: str) -> str:
+    """Owner-attribute pairs of a note attribute (shared attribute nodes still count once per owner)."""
+    if not _OWNED.fullmatch(attribute):
+        raise ValueError("not a countable note attribute")
+    return f"match $n isa note, has {attribute} $a; reduce $total = count($a);"
+
+
+# Export reads. Datetimes arrive as ISO strings without a zone (UTC), vectors as float lists.
+EXPORT_NOTES = (
+    'match $n isa! $t; $t sub note; fetch { "kind": label($t), "attrs": { $n.* } };'
+)
+EXPORT_CONCEPTS = 'match $c isa concept; fetch { "attrs": { $c.* } };'
+EXPORT_MENTIONS = (
+    "match $m isa mention, links (note: $n, concept: $c); "
+    '$n has note_id $i; $c has concept_name $cn; fetch { "note": $i, "concept": $cn };'
+)
+EXPORT_SESSIONS = 'match $s isa session; fetch { "attrs": { $s.* } };'
+EXPORT_EPISODES = (
+    "match $e isa episode; $s isa session, has session_id $sid; "
+    'session_episode (session: $s, episode: $e); fetch { "attrs": { $e.* }, "session_id": $sid };'
+)
+EXPORT_SUPERSESSIONS = (
+    "match $l isa supersession, links (newer: $x, older: $y); "
+    '$x has note_id $a; $y has note_id $b; fetch { "newer": $a, "older": $b, "attrs": { $l.* } };'
+)
+EXPORT_REVIEWS = (
+    "match $r isa review, links (note: $n); $n has note_id $i; "
+    'fetch { "note": $i, "attrs": { $r.* } };'
+)
+EXPORT_RETRACTIONS = (
+    "match $r isa retraction, links (note: $n); $n has note_id $i; "
+    'fetch { "note": $i, "attrs": { $r.* } };'
+)
+
+
+def export_derivations(source_kind: SourceKind) -> str:
+    kind = label(source_kind, SourceKind)
+    sid = _SOURCE_ID[source_kind]
+    return (
+        f"match $d isa derivation, links (source: $s, note: $n); $s isa {kind}, has {sid} $sid; "
+        '$n has note_id $i; fetch { "note": $i, "source_id": $sid, "attrs": { $d.* } };'
+    )
+
+
+def export_links(kind: LinkKind) -> str:
+    k = label(kind, LinkKind)
+    return (
+        f"match $l isa! {k}, links (source: $x, target: $y); $x has note_id $a; $y has note_id $b; "
+        'fetch { "source": $a, "target": $b, "attrs": { $l.* } };'
+    )
