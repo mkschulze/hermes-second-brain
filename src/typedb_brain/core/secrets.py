@@ -211,6 +211,8 @@ _SQUASHABLE = tuple(f for f in _FAMILIES if f.squash)
 _NOT_PLAIN = re.compile(
     r"[^A-Za-z-]"
 )  # D-04: a digit or symbol, i.e. not letter or hyphen
+# a continuation segment that is an ordinary word: single-case letters, optionally capitalised
+_WORD = re.compile(r"[A-Za-z][a-z-]*|[A-Z-]+")
 # zero-width space/non-joiner/joiner, word joiner, BOM, soft hyphen, quotes and plus (string concatenation)
 _SEPARATORS = frozenset(map(chr, (0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0xAD))) | {
     '"',
@@ -239,38 +241,49 @@ def _direct_spans(text: str) -> list[Span]:
     return spans
 
 
-def _squashed_spans(text: str) -> list[Span]:
-    """Split keys: drop separators, match the prefix-shaped families, map back to raw offsets.
+def _strip(text: str) -> tuple[str, list[int]]:
+    """Text without separators, and for every kept character its offset in the original."""
+    idx = [i for i, ch in enumerate(text) if not _is_separator(ch)]
+    return "".join(text[i] for i in idx), idx
+
+
+def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
+    """Split keys: match the prefix-shaped families on the separator-free text, map back to raw offsets.
 
     A split key has at most two separator runs, so a match is clipped at the third; a continuation
-    segment of plain letters (a normal word) ends the match for the lowercase-bodied families.
+    segment that looks like a word ends the match for the lowercase-bodied families, but only from
+    the body on, so a split inside the prefix cannot stop it. The search resumes one character after
+    each match start, so a second key whose prefix lies inside the first match is judged on its own
+    (shortcut: a prefix-lookalike inside a key body is judged too; it can only widen a mask).
     """
-    idx = [i for i, ch in enumerate(text) if not _is_separator(ch)]
-    sq = "".join(text[i] for i in idx)
     spans = []
     for fam in _SQUASHABLE:
         assert fam.squash is not None
-        for m in fam.squash.finditer(sq):
+        pos = 0
+        while m := fam.squash.search(sq, pos):
             s, e = m.span()
+            pos = s + 1
+            body_start = m.start("body") if fam.body_rule else e
             starts = [s] + [k + 1 for k in range(s, e - 1) if idx[k + 1] != idx[k] + 1]
             end = e
             for i in range(1, len(starts)):
                 seg = sq[starts[i] : starts[i + 1] if i + 1 < len(starts) else e]
-                if i >= 3 or (fam.body_rule and not _NOT_PLAIN.search(seg)):
+                if i >= 3 or (starts[i] >= body_start and _WORD.fullmatch(seg)):
                     end = starts[i]
                     break
             if end - s < 20:
                 continue
-            if fam.body_rule:
-                body_start = m.start("body")
-                if body_start >= end or not _NOT_PLAIN.search(sq[body_start:end]):
-                    continue
+            if fam.body_rule and (
+                body_start >= end or not _NOT_PLAIN.search(sq[body_start:end])
+            ):
+                continue
             spans.append((idx[s], idx[end - 1] + 1))
     return spans
 
 
 def _spans(text: str, exact: Iterable[str]) -> list[Span]:
-    spans = _direct_spans(text) + _squashed_spans(text)
+    sq, idx = _strip(text)
+    spans = _direct_spans(text) + _squashed_spans(sq, idx)
     for value in exact:
         if len(value) >= 8:
             spans += [m.span() for m in re.finditer(re.escape(value), text)]

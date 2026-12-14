@@ -277,5 +277,45 @@ SINGLE += [
     ("pgp-private-key", "key:\n" + PGP + "\nafter", "\n".join(_PGP_BODY)),
 ]
 
+# Finding 2: two split keys back to back (the second prefix sits inside the first match).
+_half = len(ANT) // 2
+_half_admin = len(ANT_ADMIN) // 2
+_TWO_KEYS = (
+    "see "
+    + ANT[:_half]
+    + " "
+    + ANT[_half:]
+    + " "
+    + ANT_ADMIN[:_half_admin]
+    + " "
+    + ANT_ADMIN[_half_admin:]
+    + " ok"
+)
+# Finding 5: splits inside the prefix, and a key tail without any digit.
+_TAIL = draw(LETTERS, 28)
+assert _TAIL != _TAIL.lower() and _TAIL != _TAIL.upper()
+_ANT_LETTER_TAIL = "sk-ant-api03-" + drawd(URLSAFE, 60) + _TAIL
+
+SPLIT += [
+    ("two-keys-first", _TWO_KEYS, ANT),
+    ("two-keys-second", _TWO_KEYS, ANT_ADMIN),
+    (
+        "ant-prefix-split-3way",
+        "see " + ANT[:4] + " " + ANT[4:7] + " " + ANT[7:] + " ok",
+        ANT,
+    ),
+    (
+        "ant-prefix-split-words",
+        "see " + ANT[:3] + " " + ANT[3:7] + " " + ANT[7:] + " ok",
+        ANT,
+    ),
+    ("voyage-prefix-split", "see " + VOYAGE[:1] + " " + VOYAGE[1:] + " ok", VOYAGE),
+    (
+        "ant-digit-free-tail",
+        "see " + _ANT_LETTER_TAIL[: -len(_TAIL)] + " " + _TAIL + " ok",
+        _ANT_LETTER_TAIL,
+    ),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
