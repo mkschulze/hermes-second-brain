@@ -24,7 +24,7 @@ from typedb_brain.adapters.typedb.lifecycle import (
     create_project_db,
     restore_project_db,
 )
-from typedb_brain.adapters.typedb.queries import COUNTED_TYPES
+from typedb_brain.adapters.typedb.queries import COUNTED_TYPES, SCHEMA_VERSION
 from typedb_brain.adapters.typedb.repository import Repository
 from typedb_brain.adapters.typedb.values import parse_server_datetime
 from typedb_brain.core.boundary import threshold_literal
@@ -71,6 +71,14 @@ def ranking(driver, slug):
     return [(r["i"], r["s"]) for r in db.read(SEARCH, [{"q": QUERY_VECTOR}])]
 
 
+RECALLABLE = "match $n isa note, has note_id $i; let $r in is_recallable($n); $r is $n; select $i;"
+
+
+def recallable_ids(driver, slug):
+    db = Scratch(driver, TEST_NAMING.db_name(slug))
+    return {r["i"] for r in db.read(RECALLABLE)}
+
+
 def counts_of(driver, slug):
     return count_instances(driver, TEST_NAMING.db_name(slug))
 
@@ -99,7 +107,7 @@ def test_export_writes_a_private_checksummed_directory(
     assert manifest["server"]["version"] == "3.16.0-rc1"
     assert manifest["image"].startswith("typedb/typedb:3.16.0-rc1")
     assert manifest["digest"].startswith("sha256:")
-    assert manifest["schema_version"] == 1
+    assert manifest["schema_version"] == SCHEMA_VERSION
     assert manifest["embedding"]["dim"] == 8
     assert sorted(manifest["files"]) == ["data.jsonl", "data.typedb", "schema.typeql"]
 
@@ -178,6 +186,11 @@ def test_native_round_trip_keeps_counts_and_ranking(
     assert run(settings, "restore", target_slug, "--from", str(out)) == 0
     assert counts_of(driver, target_slug) == counts_of(driver, populated)
     assert_same_search(driver, populated, target_slug)
+    assert (
+        recallable_ids(driver, target_slug)
+        == recallable_ids(driver, populated)
+        != set()
+    )
     open_project(driver, TEST_NAMING, target_slug, embedding=TEST_EMBEDDING)
 
 
@@ -324,7 +337,7 @@ def test_jsonl_has_header_records_and_footer(driver, settings, populated, tmp_pa
     records = [json.loads(line) for line in jsonl_lines(out)]
     assert records[0]["rec"] == "header"
     assert records[0]["format"] == "typedb-brain-jsonl/1"
-    assert records[0]["schema_version"] == 1
+    assert records[0]["schema_version"] == SCHEMA_VERSION
     assert records[0]["embedding"]["dim"] == 8
     assert records[-1] == {"rec": "footer", "counts": counts_of(driver, populated)}
     assert {r["rec"] for r in records} == {
@@ -376,7 +389,7 @@ def test_jsonl_replay_changes_nothing(
 HEADER = {
     "rec": "header",
     "format": "typedb-brain-jsonl/1",
-    "schema_version": 1,
+    "schema_version": SCHEMA_VERSION,
     "embedding": {},
 }
 NOTE = {

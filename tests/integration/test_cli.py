@@ -5,6 +5,7 @@ from conftest import TEST_EMBEDDING, TEST_NAMING
 
 from typedb_brain import cli
 from typedb_brain.adapters.typedb.connection import open_project
+from typedb_brain.adapters.typedb.queries import SCHEMA_VERSION
 
 pytestmark = pytest.mark.integration
 
@@ -30,7 +31,7 @@ def test_brain_init_creates_project_and_gate_opens_it(
     assert cli.main(init_argv(fresh_slug), naming=TEST_NAMING, settings=settings) == 0
     assert capsys.readouterr().out.startswith("initialised test_")
     opened = open_project(driver, TEST_NAMING, fresh_slug, embedding=TEST_EMBEDDING)
-    assert opened.schema_version == 1
+    assert opened.schema_version == SCHEMA_VERSION
 
 
 def test_second_init_is_refused_with_already_exists(settings, fresh_slug, capsys):

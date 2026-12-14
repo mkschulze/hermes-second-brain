@@ -54,7 +54,7 @@ def test_create_project_db_and_gate_opens_it(driver, fresh_slug):
     assert name == "test_" + fresh_slug
     assert driver.databases.contains(name)
     opened = open_project(driver, TEST_NAMING, fresh_slug, embedding=TEST_EMBEDDING)
-    assert opened.schema_version == SCHEMA_VERSION == 1
+    assert opened.schema_version == SCHEMA_VERSION
     assert opened.embedding == TEST_EMBEDDING
 
     db = Scratch(driver, name)
@@ -96,7 +96,9 @@ def test_uninitialised_database_is_refused(driver, fresh_slug, foreign):
 def test_schema_version_mismatch_in_both_directions(driver, project_slug):
     kw = {"embedding": TEST_EMBEDDING}
     with pytest.raises(SchemaMismatch, match="brain migrate"):
-        open_project(driver, TEST_NAMING, project_slug, expected_version=2, **kw)
+        open_project(
+            driver, TEST_NAMING, project_slug, expected_version=SCHEMA_VERSION + 1, **kw
+        )
     with pytest.raises(SchemaMismatch, match="newer"):
         open_project(driver, TEST_NAMING, project_slug, expected_version=0, **kw)
 
@@ -128,7 +130,7 @@ def test_gate_refuses_an_embedding_attribute_the_schema_does_not_define(db, driv
 
 def test_read_meta_returns_the_init_config(driver, project_slug):
     meta = read_meta(driver, "test_" + project_slug)
-    assert meta.schema_version == 1
+    assert meta.schema_version == SCHEMA_VERSION
     assert meta.embedding == TEST_EMBEDDING
 
 
