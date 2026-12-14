@@ -70,6 +70,8 @@ def _settings(env_file: Path | None) -> Settings:
     if process:
         return Settings.from_env(process)
     path = env_file or _ENV_FILE
+    if env_file is not None and not path.exists():
+        raise SettingsError(f"env file not found: {path}")
     if not path.exists():
         return Settings.from_env({})  # names the missing variables
     st = path.stat()

@@ -44,17 +44,19 @@ def read_meta(driver, db_name: str) -> ProjectMeta:
     if len(docs) != 1:
         raise NotInitialised(f"database {db_name} has {len(docs)} brain_meta entries")
     meta = docs[0]["meta"]
-    return ProjectMeta(
-        db_name,
-        meta["schema_version"],
-        EmbeddingConfig(
+    try:
+        embedding = EmbeddingConfig(
             model_id=meta["embedding_model_id"],
             dim=meta["embedding_dim"],
             doc_prefix=meta["embedding_doc_prefix"],
             query_prefix=meta["embedding_query_prefix"],
             attribute=meta["embedding_attribute"],
-        ),
-    )
+        )
+    except ValueError:  # e.g. an attribute this code's schema does not define
+        raise SchemaMismatch(
+            f"database {db_name} records an embedding config this code cannot use"
+        ) from None
+    return ProjectMeta(db_name, meta["schema_version"], embedding)
 
 
 def inspect_project(driver, naming: NamePolicy, slug: str) -> ProjectMeta:

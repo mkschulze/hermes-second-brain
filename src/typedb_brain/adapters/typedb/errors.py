@@ -50,3 +50,7 @@ class WriteFailed(BrainError):
 
 class RestoreFailed(BrainError):
     """An export could not be restored; names the file, line or database, never contents (D-13)."""
+
+
+class ExportFailed(BrainError):
+    """An export could not be written; names the database and directory, never driver text (D-13)."""

@@ -51,6 +51,8 @@ def test_naming():
         {"dim": 65536},
         {"dim": "768"},
         {"attribute": "emb"},
+        {"attribute": "embedding_v2"},  # schema v1 defines only "embedding" (WR-02)
+        {"attribute": ["embedding"]},
         {"attribute": "embedding; delete"},
         {"model_id": ""},
         {"model_id": "a\x00b"},
@@ -63,9 +65,7 @@ def test_embedding_config_refuses(override):
         EmbeddingConfig(**{"dim": 8, **CFG, **override})
 
 
-@pytest.mark.parametrize(
-    "override", [{"dim": 1}, {"dim": 65535}, {"attribute": "embedding_v2"}]
-)
+@pytest.mark.parametrize("override", [{"dim": 1}, {"dim": 65535}])
 def test_embedding_config_accepts(override):
     assert EmbeddingConfig(**{"dim": 8, **CFG, **override})
 

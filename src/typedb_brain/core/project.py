@@ -7,7 +7,9 @@ from .boundary import bindable_key
 
 SLUG_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,47}")
 _PREFIX = re.compile(r"[a-z][a-z0-9_]*_")
-_ATTRIBUTE = re.compile(r"embedding(_[a-z0-9]+)?")
+# The vector attributes the applied schema defines. v1 defines exactly "embedding"; a later migration
+# that adds one (say embedding_v2) must add its name here in the same change.
+SCHEMA_EMBEDDING_ATTRIBUTES = frozenset({"embedding"})
 
 
 def parse_slug(value: str) -> str:
@@ -48,10 +50,14 @@ class EmbeddingConfig:
     attribute: str = "embedding"
 
     def __post_init__(self) -> None:
-        if not isinstance(self.attribute, str) or not _ATTRIBUTE.fullmatch(
-            self.attribute
+        if (
+            not isinstance(self.attribute, str)
+            or self.attribute not in SCHEMA_EMBEDDING_ATTRIBUTES
         ):
-            raise ValueError("embedding attribute must match embedding(_[a-z0-9]+)?")
+            raise ValueError(
+                "embedding attribute must be one the schema defines: "
+                + ", ".join(sorted(SCHEMA_EMBEDDING_ATTRIBUTES))
+            )
         # exact int (bool is a subclass); the server accepts 1..65535 (P2-F18)
         if type(self.dim) is not int or not 1 <= self.dim <= 65535:
             raise ValueError("embedding dim must be an int in 1..65535")
