@@ -278,8 +278,10 @@ def _plain(body: str) -> str:
 
 def _capped(fam: _Family, body: str | None) -> bool:
     """Whether the match may have stopped at its length cap, with the token running on."""
+    if fam.name == "bearer":
+        return body is not None and len(body) == _CAP
     if not fam.rescan:
-        return fam.squash or fam.name in ("jwt", "bearer")
+        return fam.squash or fam.name == "jwt"
     # keyword families: only an unquoted value that hit the cap (a quoted one ends at its quote)
     return (
         body is not None
@@ -295,15 +297,17 @@ def _scan(text: str) -> list[Span]:
         while m := fam.regex.search(text, pos):
             # keyword families resume inside the matched value, so a keyword swallowed as the value
             # of an outer keyword ("credentials:" then "password: X") is still matched on its own;
-            # every other family resumes after its match (rescanning those is quadratic)
+            # every other family resumes after its match, not after the extended mask end, so a second
+            # credential inside the same token is still scanned (rescanning inside a match is quadratic)
             body = m.groupdict().get("body")
             start, end = m.span()
+            match_end = end
             if _capped(fam, body):
                 # mask the rest of the token too, so no tail of a long key survives; reach
                 # remembers how far an earlier match already scanned (one forward pass in all)
                 end = reach if end <= reach else _TAIL.match(text, end).end()
                 reach = max(reach, end)
-            pos = m.start("body") if fam.rescan else end
+            pos = m.start("body") if fam.rescan else match_end
             # trailing sentence punctuation is no "symbol" ("the secret is everything.")
             if (
                 fam.body_rule

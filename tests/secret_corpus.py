@@ -487,5 +487,21 @@ SINGLE += [
     ("keyword-value-over-cap", f"API_KEY={_LONG_KV} next", _LONG_KV),
 ]
 
+# A capped match's extended mask must not hide a second credential inside the same token.
+_PLACEHOLDER = draw(LETTERS, 40)
+_REAL_BEARER = drawd(ALNUM, 40)
+SINGLE += [
+    (
+        "bearer-after-placeholder",
+        f"Bearer {_PLACEHOLDER},Bearer {_REAL_BEARER}",
+        _REAL_BEARER,
+    ),
+    (
+        "prefix-key-after-letters-placeholder",
+        f"sk-ant-{_PLACEHOLDER},{ANT}",
+        ANT,
+    ),
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5
