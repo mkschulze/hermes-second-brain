@@ -11,7 +11,7 @@ from collections.abc import Iterator, Sequence
 
 from typedb.driver import TransactionType, TypeDBDriverException
 
-from ...core.boundary import bindable_key
+from ...core.boundary import bindable_key, bindable_text
 from ...core.ports import NoteDetails
 from . import queries
 from .connection import OpenProject
@@ -19,6 +19,9 @@ from .errors import ReadFailed, error_code
 from .values import parse_server_datetime
 
 log = logging.getLogger(__name__)
+
+# kinds that recall only after an accepted review (mirrors is_approved)
+NEEDS_REVIEW = frozenset({"user_preference", "architectural_rule"})
 
 
 def _value(row, column: str):
@@ -96,27 +99,77 @@ class _Snapshot:
             )
         return out
 
-    # Concept leg, expansion and exclusion reasons arrive in plan 03-08; the engine treats
-    # an empty answer as "no candidates from this leg".
+    def _by_id(self, query: str, ids: Sequence[str], key: str, column: str):
+        """Rows of a one-id query as {id: sorted distinct values of column}; no query for no ids."""
+        wanted = sorted({bindable_key(i) for i in ids})
+        out: dict[str, set] = {}
+        if wanted:
+            for row in self._rows(query, [{"i": i} for i in wanted]):
+                out.setdefault(_value(row, key), set()).add(_value(row, column))
+        return out
+
     def concepts_in(self, text: str) -> list[str]:
-        return []
+        rows = self._rows(queries.CONCEPTS_IN_TEXT, [{"q": bindable_text(text)}])
+        return sorted({_value(r, "cn") for r in rows})
 
     def mention_counts(self, names: Sequence[str]) -> dict[str, int]:
-        return {}
+        wanted = sorted({bindable_key(n) for n in names})
+        counts = dict.fromkeys(wanted, 0)
+        if wanted:
+            for row in self._rows(
+                queries.CONCEPT_MENTION_COUNTS, [{"cn": n} for n in wanted]
+            ):
+                counts[_value(row, "cn")] += 1
+        return counts
 
     def concept_notes(self, names: Sequence[str]) -> dict[str, list[str]]:
-        return {}
+        wanted = sorted({bindable_key(n) for n in names})
+        out: dict[str, set[str]] = {}
+        if wanted:
+            for row in self._rows(queries.CONCEPT_NOTES, [{"cn": n} for n in wanted]):
+                out.setdefault(_value(row, "cn"), set()).add(_value(row, "i"))
+        return {k: sorted(v) for k, v in out.items()}
 
     def note_concepts(self, note_ids: Sequence[str]) -> dict[str, list[str]]:
-        return {}
+        found = self._by_id(queries.NOTE_CONCEPTS, note_ids, "i", "cn")
+        return {k: sorted(v) for k, v in found.items()}
 
     def neighbours(self, note_ids: Sequence[str]) -> dict[str, list[str]]:
-        return {}
+        wanted = sorted({bindable_key(i) for i in note_ids})
+        out: dict[str, set[str]] = {}
+        if wanted:
+            for row in self._rows(queries.NEIGHBOURS, [{"i": i} for i in wanted]):
+                seed, other = _value(row, "i"), _value(row, "j")
+                if other != seed and row.get("lt").get_label() != "supersession":
+                    out.setdefault(seed, set()).add(other)
+        return {k: sorted(v) for k, v in out.items()}
 
     def exclusion_reasons(
         self, note_ids: Sequence[str]
     ) -> dict[str, tuple[str, str | None]]:
-        return {}
+        """Trace only (D-17). Precedence: retracted, rejected, superseded (by the smallest newer id), candidate."""
+        ids = sorted({bindable_key(i) for i in note_ids})
+        if not ids:
+            return {}
+        retracted = self._by_id(queries.EXCLUDED_RETRACTED, ids, "i", "i")
+        decisions = self._by_id(queries.EXCLUDED_REVIEW, ids, "i", "d")
+        newer = self._by_id(queries.EXCLUDED_SUPERSEDED_BY, ids, "i", "by")
+        kinds = self.details(ids)
+        out: dict[str, tuple[str, str | None]] = {}
+        for i in ids:
+            if i in retracted:
+                out[i] = ("retracted", None)
+            elif "rejected" in decisions.get(i, ()):
+                out[i] = ("rejected", None)
+            elif i in newer:
+                out[i] = ("superseded", min(newer[i]))
+            elif (
+                i in kinds
+                and kinds[i].kind in NEEDS_REVIEW
+                and "accepted" not in decisions.get(i, ())
+            ):
+                out[i] = ("candidate", None)
+        return out
 
 
 class RecallReader:
