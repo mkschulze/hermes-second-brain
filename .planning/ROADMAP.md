@@ -110,6 +110,13 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 - [ ] 03-13-PLAN.md — Target in its own commit, calibrated floors, four one-change trials
+
+**Cross-cutting constraints:** <!-- gsd:generated -->
+- Every cluster has at least two hand-written near-miss notes: same topic, different fact (D-19)
+- Every query is synthetic and written for this file; no text comes from ~/.hermes or any real session (D-06)
+- In the paraphrase, cross-lingual, anaphora and multihop categories no query exceeds token-Jaccard 0.30 against its gold notes; direct, temporal-current, gated and negative queries may (report only). Enforced by --fail-on-flagged in the Task 2 check, which exits 1 on any such query (D-06)
+- Each gated reason has at least 2 gated queries in this file: candidate, rejected and retracted, classified from the fixture records by gated_reasons and enforced by --expect-gated-reasons 2 in the Task 2 check, which exits 1 when any reason is short (D-05)
+
 **Research**: Needed (`--research-phase`). Topics: embedder choice on the target hardware, threshold distribution on labelled pairs, behaviour above ~20k notes, and HNSW `ef` limits at strict thresholds.
 
 ### Phase 4: Hermes Plugin Read Path
