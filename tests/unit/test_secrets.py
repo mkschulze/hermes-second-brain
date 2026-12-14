@@ -37,8 +37,8 @@ def hermes_like_egress(text):
 
 @pytest.mark.parametrize("name,text,secret", SINGLE, ids=[c[0] for c in SINGLE])
 def test_single_credentials_are_masked(name, text, secret):
-    assert not leaked(redact(text), secret)
-    assert not leaked(make().clean(text), secret)
+    assert not leaked(redact(text), secret, text)
+    assert not leaked(make().clean(text), secret, text)
 
 
 @pytest.mark.parametrize("name,text,secret", SPLIT, ids=[c[0] for c in SPLIT])
@@ -77,6 +77,14 @@ def test_accepted_false_negatives_still_pass_through(name, text, secret, reason)
     assert reason
     # pinned: if a filter change starts catching one, move the entry to SINGLE
     assert leaked(redact(text), secret)
+
+
+def test_leaked_sees_short_fragments_and_stuck_tails():
+    secret = "Winter24!!"
+    assert leaked(REDACTED + "!!", secret)  # stuck to the marker
+    assert leaked("x " + secret[:6] + " y", secret)  # 4+ characters survive
+    assert leaked("x Wint y", secret) and not leaked("x Wint y", secret, "x Wint y")
+    assert not leaked("password=" + REDACTED + " ok", secret)
 
 
 def test_window_with_a_benign_neighbour_keeps_it_intact():
@@ -212,6 +220,14 @@ _PATHOLOGICAL = {
     "letters": "ab" * 100_000,
     "spaced": "a " * 100_000,
     "bearer": "bearer " + "a" * 200_000,
+    "basic": "Authorization: Basic " * 10_000,
+    "pwd": "pwd=" * 50_000,
+    "pwd-upper": "PWD=" * 50_000,
+    "password-run": "password=" * 100_000,
+    "api-key-run": "api_key=Ab1" * 80_000,
+    "sk-ant-long-run": "sk-ant-" + "a1" * 400_000,
+    "zero-width-keyword": ("pass" + chr(0x200B)) * 50_000,
+    "zero-width-assign": ("password" + chr(0x200B) + ":") * 20_000,
     "uri": "://a:" * 40_000,
     "pem-headers": "-----BEGIN PRIVATE KEY-----\n" * 10_000,
     "pem-open": "-----BEGIN " * 20_000,

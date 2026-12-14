@@ -6,6 +6,8 @@ Nothing here is a literal key: every value is drawn from a fixed-seed generator 
 import random
 import uuid
 
+from typedb_brain.core.secrets import REDACTED
+
 rng = random.Random(20261214)
 
 URLSAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
@@ -33,11 +35,26 @@ def pw() -> str:
     return draw(LETTERS, 4) + "7!" + draw(LETTERS, 4) + "2k"
 
 
-def leaked(out: str, secret: str) -> bool:
-    """True when the whole secret, or any 16-character window of it (step 4), survives in out."""
-    return secret in out or any(
-        secret[i : i + 16] in out for i in range(0, max(1, len(secret) - 15), 4)
-    )
+def leaked(out: str, secret: str, text: str = "") -> bool:
+    """True when any part of the secret survives in out (IN-04).
+
+    That is the whole secret, any substring of 4+ characters that the surrounding non-secret text
+    (text without the secret) does not contain too, or a run of characters stuck to a [REDACTED]
+    marker that is part of the secret ("[REDACTED]!!"). With text="" the surrounding text is unknown
+    and any 4-gram counts, which suits the split cases (their filler words never repeat a key).
+    """
+    if secret in out:
+        return True
+    around = text.replace(secret, "")
+    if any(
+        out.count(g) > around.count(g)
+        for g in {secret[i : i + 4] for i in range(len(secret) - 3)}
+    ):
+        return True
+    pieces = out.split(REDACTED)
+    stuck = [p.split()[0] for p in pieces[1:] if p[:1].strip()]
+    stuck += [p.split()[-1] for p in pieces[:-1] if p[-1:].strip()]
+    return any(run in secret for run in stuck)
 
 
 ANT = "sk-ant-api03-" + drawd(URLSAFE, 93) + "AA"
@@ -174,6 +191,10 @@ BENIGN: list[str] = [
     "see docs/runbooks/rc-bump.md before an RC bump",
     "re-run the 3-way merge at 10-20 ms",
     "an API key is required for this endpoint.",
+    "PWD=/Users/x/dev/typedb_brain and basic auth is described in the docs",
+    "Authorization: Basic",
+    "the token https://example.com/docs/auth-flow-overview is documented",
+    "PWD=/home/user/project and PWD: ~/dev and PWD=C:\\Users\\x\\dev",
 ]
 
 _HOMOGLYPH_KEY = "sk" + chr(0xFF0D) + "ant-api03-" + drawd(URLSAFE, 93) + "AA"
@@ -181,6 +202,7 @@ _LETTERS_ONLY_VOYAGE = "pa-" + draw(LETTERS, 43)
 _LETTERS_ONLY_OPENAI = "sk-" + draw(LETTERS, 48)
 _OPAQUE = draw(ALNUM, 40)
 _SHORT_PW = draw(LETTERS, 5) + "9!"
+_PROSE_PHRASE = draw(LETTERS, 16)
 
 ACCEPTED_FALSE_NEGATIVES: list[tuple[str, str, str, str]] = [
     (
@@ -206,6 +228,12 @@ ACCEPTED_FALSE_NEGATIVES: list[tuple[str, str, str, str]] = [
         "DB_PASSWORD=" + _SHORT_PW,
         _SHORT_PW,
         "KEY=value bodies under 8 characters stay (max_tokens=128000 style config)",
+    ),
+    (
+        "prose-letters-only",
+        "the password is " + _PROSE_PHRASE,
+        _PROSE_PHRASE,
+        "D-04 amendment: only an explicit = or : assignment masks letters-only values; prose keeps the rule",
     ),
     (
         "homoglyph-split",
@@ -383,6 +411,119 @@ SINGLE += [
     ("esc-single-whole", "password='" + _ESC_SQ + "'", _ESC_SQ),
     ("esc-single-tail", "password='" + _ESC_SQ + "' ok", _ESC_TAIL),
     ("esc-token-double-tail", 'api_key="' + _ESC_DQ + '" ok', _ESC_TAIL),
+]
+
+# CR-01: a value ending in punctuation is masked whole (look-behind used to cut it short).
+_P = [
+    draw(LETTERS, 6) + "1!",
+    draw(LETTERS, 6) + "1)",
+    draw(LETTERS, 6) + "24!!",
+    "".join(draw(LETTERS, 2) + "9!" for _ in range(3)),
+    draw(ALNUM, 8) + "!",
+    draw(LETTERS, 6) + "24.",
+    draw(LETTERS, 7) + "?",
+]
+SINGLE += [
+    ("punct-eq-bang", f"password={_P[0]}", _P[0]),
+    ("punct-eq-paren", f"password={_P[1]}", _P[1]),
+    ("punct-colon-double-bang", f"password: {_P[2]}", _P[2]),
+    ("punct-ssh-pass", f"ssh_pass = {_P[3]}", _P[3]),
+    ("punct-db-password", f"DB_PASSWORD={_P[4]}", _P[4]),
+    ("punct-prose-period", f"password is {_P[5]} ok", _P[5]),
+    ("punct-token-question", f"api_key={_P[6]}", _P[6]),
+    ("punct-comma-after", f"password={_P[0]}, next", _P[0]),
+]
+
+# WR-01 (D-04 amendment): an explicit assignment masks letters-only values of 8+ characters.
+_L = [draw(LETTERS, 24), "-".join(draw(LETTERS, 5) for _ in range(4))]
+_L += ["django-insecure-" + draw(LETTERS, 16), draw(LETTERS, 12)]
+SINGLE += [
+    ("letters-password-colon", f"password: {_L[0]}", _L[0]),
+    ("letters-password-diceware", f"password={_L[1]}", _L[1]),
+    ("letters-secret-key", f"SECRET_KEY={_L[2]}", _L[2]),
+    ("letters-token-eq", f"token={_L[3]}", _L[3]),
+    ("letters-all-a", "PASSWORD=aaaaaaaa", "aaaaaaaa"),
+]
+
+# WR-06: Basic header, more keywords, digit substitutions, zero-width inside a keyword.
+_W = [draw(ALNUM, 18) + "==", *[pw() for _ in range(7)]]
+ZW = chr(0x200B)
+SINGLE += [
+    ("basic-header", f"Authorization: Basic {_W[0]}", _W[0]),
+    ("basic-proxy", f"Proxy-Authorization: Basic {_W[0]}", _W[0]),
+    ("kw-pwd", f"pwd={_W[1]}", _W[1]),
+    ("kw-db-pwd", f"DB_PWD={_W[2]}", _W[2]),
+    ("kw-psw", f"psw: {_W[3]}", _W[3]),
+    ("kw-kennwort", f"Kennwort: {_W[4]}", _W[4]),
+    ("kw-passw0rd", f"passw0rd={_W[5]}", _W[5]),
+    ("kw-p4ssword", f"P4ssword: {_W[6]}", _W[6]),
+    ("kw-zero-width", f"pass{ZW}word: {_W[7]}", _W[7]),
+    ("kw-zero-width-prose", f"the pa{ZW}ss{ZW}word is {_W[7]}", _W[7]),
+]
+
+# Review follow-up: ODBC PWD is a password; sentence punctuation is only trimmed from unquoted
+# values; Basic credentials and prefix keys longer than their old 512 cap leave no tail.
+_O = [pw() for _ in range(3)]
+_Q = [draw(LETTERS, 9) + "!", draw(LETTERS, 9) + "?", draw(LETTERS, 9) + ")"]
+_LONG_BASIC = draw(B64, 700)
+_LONG_ANT = "sk-ant-api03-" + drawd(URLSAFE, 640)
+_LONG_JWT = (
+    "eyJ" + draw(URLSAFE, 30) + ".eyJ" + draw(URLSAFE, 40) + "." + draw(URLSAFE, 4300)
+)
+_LONG_KV = drawd(ALNUM, 700)
+SINGLE += [
+    (
+        "odbc-semicolon-pwd",
+        f"DRIVER={{ODBC}};SERVER=db;UID=sa;PWD={_O[0]}",
+        _O[0],
+    ),
+    ("odbc-pwd-first", f"PWD={_O[1]};UID=sa;SERVER=db;DRIVER={{ODBC}}", _O[1]),
+    ("pwd-upper-colon", f"PWD: {_O[2]}", _O[2]),
+    ("quoted-prose-bang", f'the password is "{_Q[0]}" ok', _Q[0]),
+    ("quoted-prose-question", f"the password is '{_Q[1]}' ok", _Q[1]),
+    ("quoted-prose-paren", f'das Passwort ist "{_Q[2]}" ok', _Q[2]),
+    ("basic-long", f"Authorization: Basic {_LONG_BASIC} next", _LONG_BASIC),
+    ("prefix-key-over-cap", f"key {_LONG_ANT} next", _LONG_ANT),
+    ("jwt-last-segment-over-cap", f"jwt {_LONG_JWT} next", _LONG_JWT),
+    ("keyword-value-over-cap", f"API_KEY={_LONG_KV} next", _LONG_KV),
+]
+
+# A capped match's extended mask must not hide a second credential inside the same token.
+_PLACEHOLDER = draw(LETTERS, 40)
+_REAL_BEARER = drawd(ALNUM, 40)
+SINGLE += [
+    (
+        "bearer-after-placeholder",
+        f"Bearer {_PLACEHOLDER},Bearer {_REAL_BEARER}",
+        _REAL_BEARER,
+    ),
+    (
+        "prefix-key-after-letters-placeholder",
+        f"sk-ant-{_PLACEHOLDER},{ANT}",
+        ANT,
+    ),
+]
+
+# A bearer token with %, : or | in it is masked to its end.
+_BT = drawd(ALNUM, 30)
+_BT_REST = drawd(ALNUM, 20)
+SINGLE += [
+    ("bearer-percent", f"Authorization: Bearer {_BT}%2F{_BT_REST}%3D end", _BT_REST),
+    ("bearer-percent-head", f"Bearer {_BT}%2F{_BT_REST}", _BT),
+    ("bearer-user-colon", f"Bearer user:{_BT_REST}{_BT} end", _BT_REST + _BT),
+    ("bearer-colon-tail", f"Bearer {_BT}:{_BT_REST} end", _BT_REST),
+    ("bearer-pipe", f"Bearer a|{_BT_REST}{_BT} end", _BT_REST + _BT),
+    ("bearer-pipe-tail", f"Bearer {_BT}|{_BT_REST}", _BT_REST),
+]
+
+# A bearer body stops before a nested bearer/token keyword, so the second credential is found.
+_BA, _BB = drawd(ALNUM, 30), drawd(ALNUM, 32)
+SINGLE += [
+    ("bearer-pipe-nested", f"Bearer {_BA}|Bearer {_BB} end", _BB),
+    ("bearer-colon-nested", f"Bearer {_BA}:Bearer {_BB} end", _BB),
+    ("bearer-pipe-nested-token", f"Bearer {_BA}|token {_BB} end", _BB),
+    ("token-colon-nested-token", f"token {_BA}:token {_BB} end", _BB),
+    ("bearer-pipe-nested-first", f"Bearer {_BA}|Bearer {_BB} end", _BA),
 ]
 
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
