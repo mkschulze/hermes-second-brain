@@ -66,3 +66,11 @@ def test_compose_disables_diagnostics():
     compose = (ROOT / "docker-compose.yml").read_text()
     assert "--diagnostics.reporting.metrics=false" in compose
     assert "--diagnostics.reporting.errors=false" in compose
+
+
+def test_settings_keeps_one_loopback_rule():
+    # IN-01: a second, unused loopback set suggested a rule that no longer exists
+    from typedb_brain.infra import settings
+
+    assert not hasattr(settings, "_LOOPBACK")
+    assert settings._LOOPBACK_ADDRESS.fullmatch("[::1]:1760")

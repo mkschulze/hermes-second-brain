@@ -9,8 +9,6 @@ from typedb.driver import Credentials, DriverOptions, DriverTlsConfig, TypeDB
 
 _VARS = ("TYPEDB_BRAIN_ADDRESS", "TYPEDB_BRAIN_USERNAME", "TYPEDB_BRAIN_PASSWORD")
 
-
-_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 # the WHOLE address, so nothing after the host (userinfo, "]junk", a second host) slips past
 _LOOPBACK_ADDRESS = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?|::1")
 
