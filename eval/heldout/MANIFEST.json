@@ -1,0 +1,44 @@
+{
+  "format": "typedb-brain-heldout-manifest/1",
+  "file": "heldout-v1.jsonl",
+  "sha256": "906fdbc70399a80681e4989d54722bd872f5be69c25be967b2dcfb88b11b619b",
+  "authored": "2026-12-14",
+  "queries": 80,
+  "per_category": {
+    "direct": 10,
+    "paraphrase": 10,
+    "cross-lingual": 10,
+    "anaphora": 10,
+    "temporal-current": 10,
+    "multihop": 10,
+    "gated": 10,
+    "negative": 10
+  },
+  "negative": {
+    "offdomain": 5,
+    "near": 5
+  },
+  "clusters": [
+    "h-off",
+    "h01",
+    "h02",
+    "h03",
+    "h04",
+    "h05",
+    "h06",
+    "h07",
+    "h08",
+    "h09",
+    "h10",
+    "h11",
+    "h12",
+    "h13",
+    "h14",
+    "h15",
+    "h16",
+    "h17",
+    "h18",
+    "h19",
+    "h20"
+  ]
+}
