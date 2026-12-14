@@ -1,16 +1,19 @@
-"""The brain command (D-06): init, migrate, export, restore."""
+"""The brain command (D-06): init, migrate, export, restore, recall."""
 
 import argparse
+import json
 import os
 import stat
 import sys
 from pathlib import Path
 
-from ..adapters.typedb.connection import inspect_project
+from ..adapters.typedb.connection import inspect_project, open_project
 from ..adapters.typedb.errors import BrainError, error_code
 from ..adapters.typedb.export import export_project
 from ..adapters.typedb.lifecycle import create_project_db, restore_project_db
 from ..adapters.typedb.migrate import migrate
+from ..adapters.typedb.recall_read import RecallReader
+from ..adapters.typedb.values import utc_now
 from ..core.project import (
     DEFAULT_EMBEDDING,
     PRODUCTION_NAMING,
@@ -19,6 +22,8 @@ from ..core.project import (
     NamePolicy,
     parse_slug,
 )
+from ..core.recall import RecallConfig, RecallEngine, RecallRequest
+from ..core.secrets import SecretFilter
 from ..infra.provision import ProvisionError, read_env_file
 from ..infra.settings import Settings, SettingsError, connect
 
@@ -57,6 +62,19 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument("slug", type=parse_slug)
     restore.add_argument("--from", dest="source", type=Path, required=True)
     restore.add_argument("--format", choices=("native", "jsonl"), default="native")
+    recall = sub.add_parser(
+        "recall", help="print the notes recalled for a query as JSON (never writes)"
+    )
+    recall.add_argument("slug", type=parse_slug)
+    recall.add_argument("query")
+    recall.add_argument(
+        "--trace", action="store_true", help="add the per-candidate recall trace"
+    )
+    recall.add_argument(
+        "--model-dir",
+        type=Path,
+        help="embedding model cache (default: ~/.local/share/typedb_brain/models)",
+    )
     return parser
 
 
@@ -123,11 +141,58 @@ def _restore(driver, args, naming: NamePolicy) -> None:
     )
 
 
+def _recall(driver, args, naming: NamePolicy, embedder=None) -> None:
+    # fastembed is heavy to import and only recall needs it
+    from ..adapters.embedder import default_model_dir, select_embedder
+
+    meta = inspect_project(driver, naming, args.slug)
+    project = open_project(
+        driver, naming, args.slug, embedding=meta.embedding
+    )  # the version gate
+    model_dir = args.model_dir or default_model_dir()
+    embedder = embedder or select_embedder(meta.embedding, cache_dir=model_dir)
+    if not embedder.load():
+        raise BrainError(
+            f"embedding model {meta.embedding.model_id} is not in {model_dir}; recall never downloads. "
+            f"Fetch it once with: uv run python -m eval.models fetch --model {meta.embedding.model_id}"
+        )
+    engine = RecallEngine(
+        RecallReader(driver, project),
+        embedder,
+        RecallConfig.for_model(meta.embedding.model_id),
+    )
+    result = engine.recall(
+        RecallRequest(
+            query=SecretFilter().clean(args.query), now=utc_now(), trace=args.trace
+        )
+    )
+    out = {
+        "db": project.db_name,
+        "notes": [
+            {
+                "note_id": n.note_id,
+                "kind": n.kind,
+                "valid_from": n.valid_from.isoformat(),
+                "score": n.score,
+                "chars": n.chars,
+                "content": n.content,
+            }
+            for n in result.notes
+        ],
+        "empty_reason": result.empty_reason,
+        "timings_ms": result.timings_ms,
+    }
+    if result.trace is not None:
+        out["trace"] = result.trace.to_json()
+    print(json.dumps(out, ensure_ascii=False))
+
+
 def main(
     argv: list[str] | None = None,
     *,
     naming: NamePolicy = PRODUCTION_NAMING,
     settings: Settings | None = None,
+    embedder=None,
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -151,6 +216,8 @@ def main(
             _migrate(driver, args, naming)
         elif args.command == "export":
             _export(driver, args, naming)
+        elif args.command == "recall":
+            _recall(driver, args, naming, embedder)
         else:
             _restore(driver, args, naming)
         return 0

@@ -48,6 +48,14 @@ class WriteFailed(BrainError):
         self.code = code
 
 
+class ReadFailed(BrainError):
+    """A read on the recall path failed; carries the driver's [CODE] only, never its message (D-13)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(f"read failed ({code})")
+        self.code = code
+
+
 class RestoreFailed(BrainError):
     """An export could not be restored; names the file, line or database, never contents (D-13)."""
 
