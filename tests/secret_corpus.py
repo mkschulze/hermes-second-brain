@@ -215,5 +215,35 @@ ACCEPTED_FALSE_NEGATIVES: list[tuple[str, str, str, str]] = [
     ),
 ]
 
+# --- review findings: bypasses of the first filter (each case fails without its fix) ---
+# Finding 1: one shared keyword list, one separator rule (colon without space, "API key", header).
+_KW_PW = [pw() for _ in range(6)]
+# Finding 6: numeric-only passwords, and a quote of the other type inside a quoted value.
+_NUM_PW = draw(DIGITS, 12)
+_NUM_PW_PROSE = draw(DIGITS, 10)
+_QUOTE_TAIL = draw(DIGITS, 3) + "x" + draw(LETTERS, 5)
+_QUOTE_HEAD = draw(LETTERS, 4)
+_QUOTED_BY_DOUBLE = _QUOTE_HEAD + "'" + _QUOTE_TAIL
+_QUOTED_BY_SINGLE = _QUOTE_HEAD + '"' + _QUOTE_TAIL
+
+SINGLE += [
+    ("kw-passwort-colon", f"Passwort: {_KW_PW[0]}", _KW_PW[0]),
+    ("kw-api-key-space", f"API key: {_KW_PW[1]}", _KW_PW[1]),
+    ("kw-x-api-key-header", f"X-Api-Key: {_KW_PW[2]}", _KW_PW[2]),
+    ("kw-db-pass", f"DB_PASS={_KW_PW[3]}", _KW_PW[3]),
+    ("kw-private-key-prose", f"the private key is {_KW_PW[4]}", _KW_PW[4]),
+    ("kw-access-key-eq", f"ACCESS_KEY = {_KW_PW[5]}", _KW_PW[5]),
+    ("pw-numeric-env", f"DB_PASSWORD={_NUM_PW}", _NUM_PW),
+    ("pw-numeric-prose", f"the password is {_NUM_PW_PROSE}", _NUM_PW_PROSE),
+    ("pw-single-quoted-with-dq", f"password='{_QUOTED_BY_SINGLE}'", _QUOTED_BY_SINGLE),
+    ("pw-single-quoted-tail", f"password='{_QUOTED_BY_SINGLE}'", _QUOTE_TAIL),
+    ("pw-double-quoted-with-sq", f'password="{_QUOTED_BY_DOUBLE}"', _QUOTED_BY_DOUBLE),
+    ("pw-double-quoted-tail", f'password="{_QUOTED_BY_DOUBLE}"', _QUOTE_TAIL),
+]
+BENIGN += [
+    "bypass_cache=disable_everything_now and passenger_count=1234567890",
+    "the compass: north-north-east is fine",
+]
+
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
 assert len(ACCEPTED_FALSE_NEGATIVES) >= 5

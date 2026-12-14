@@ -73,8 +73,33 @@ def _family(name: str, pattern: str, *, body_rule: bool, squash: bool) -> _Famil
 
 
 _END = r"(?<![.,;:!?)])"  # a value never ends in sentence punctuation
-_VALUE = rf"(?=[^\s'\"]*[A-Za-z])(?P<body>[^\s'\"]{{8,}}{_END})"
-_NAME = r"[A-Z0-9_]*(?:API_?KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)[A-Z0-9_]*"
+# One keyword list and one separator rule for the key=value and the prose form (finding 1).
+# Password-like names accept numeric-only values; token-like names need a letter in the value so
+# max_tokens=128000 stays untouched (finding 6). PASS must be a whole word (not bypass/compass).
+_KW_SECRET = r"PASSWOR[DT]|PASSWD|PASSPHRASE|(?<![A-Z])PASS(?![A-Z])|SECRET|CREDENTIAL"
+_KW_TOKEN = r"API[ _-]?KEY|TOKEN|(?:PRIVATE|ACCESS|ENCRYPTION)[ _-]?KEY"
+_SEP = r"(?:\s+(?:is|ist)\s+|['\"]?\s*[=:]\s*)"
+
+
+def _value(*, letter: bool) -> str:
+    """A value of 8+ characters; a quoted one runs to its own closing quote (finding 6)."""
+
+    def alt(cls: str, pre: str = "", post: str = "") -> str:
+        look = rf"(?={cls}*[A-Za-z])" if letter else ""
+        return rf"{pre}{look}{cls}{{8,}}{post}"
+
+    quoted = [alt(r'[^"\n]', '"', '"'), alt(r"[^'\n]", "'", "'")]
+    return "(?P<body>" + "|".join([*quoted, alt(r"\S", post=_END)]) + ")"
+
+
+def _keyword_family(name: str, keywords: str, *, letter: bool) -> _Family:
+    return _family(
+        name,
+        rf"(?i)\b[A-Z0-9_]*(?:{keywords})[A-Z0-9_]*{_SEP}{_value(letter=letter)}",
+        body_rule=True,
+        squash=False,
+    )
+
 
 _FAMILIES = (
     _family(
@@ -178,18 +203,8 @@ _FAMILIES = (
         body_rule=True,
         squash=False,
     ),
-    _family(
-        "key-value",
-        rf"(?i)\b{_NAME}['\"]?\s*[=:]\s*['\"]?{_VALUE}",
-        body_rule=True,
-        squash=False,
-    ),
-    _family(
-        "prose",
-        rf"(?i)\b(?:password|passwort|passwd|secret|api[ -]?key|token)\s+(?:is|ist|=|:)\s+['\"]?{_VALUE}",
-        body_rule=True,
-        squash=False,
-    ),
+    _keyword_family("key-value-secret", _KW_SECRET, letter=False),
+    _keyword_family("key-value-token", _KW_TOKEN, letter=True),
 )
 _SQUASHABLE = tuple(f for f in _FAMILIES if f.squash)
 
@@ -214,7 +229,11 @@ def _direct_spans(text: str) -> list[Span]:
     for fam in _FAMILIES:
         for m in fam.regex.finditer(text):
             body = m.groupdict().get("body")
-            if fam.body_rule and body is not None and not _NOT_PLAIN.search(body):
+            if (
+                fam.body_rule
+                and body is not None
+                and not _NOT_PLAIN.search(body.strip("'\""))
+            ):
                 continue
             spans.append(m.span())
     return spans
