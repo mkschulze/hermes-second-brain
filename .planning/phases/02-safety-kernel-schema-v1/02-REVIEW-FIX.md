@@ -47,3 +47,9 @@ Two fixers ran in parallel worktrees (secret filter / adapters + CLI), merged in
 - `UID=sa PWD=/x/y` (space-separated) treated as a shell path.
 - Prose `the password is <letters only>` is an accepted false negative (tighter matching, D-04).
 - Over-masking (safe direction): `token: Optional[str]`, `password: required`, a sentence period after a masked value, `token a:b-...` identifiers.
+
+## Triage policy (user decision 2026-12-14)
+
+From here on, secret-filter findings are triaged: realistic credential leaks are fixed; contrived variants are logged here as known limits.
+
+- Logged, not fixed (ff9d653 follow-up): the nested-keyword stop can leave a bearer body under the 24-char threshold when a token of < 24 chars is immediately followed by a delimiter plus `bearer`/`token` (e.g. `Bearer <20 chars>/Bearer <B>`, `Bearer <20 chars>-token end`). B is still masked; the short first part is below the bearer threshold, which a standalone token of that length would be too. Realistic tokens do not embed a second keyword.
