@@ -2,10 +2,12 @@
 
 import dataclasses
 import re
+import threading
+import types
 
 import pytest
 from conftest import TEST_EMBEDDING, TEST_NAMING, Scratch
-from typedb.driver import TypeDBDriverException
+from typedb.driver import TransactionType, TypeDBDriverException
 
 from typedb_brain.adapters.typedb import queries
 from typedb_brain.adapters.typedb.connection import (
@@ -24,6 +26,7 @@ from typedb_brain.adapters.typedb.errors import (
 from typedb_brain.adapters.typedb.lifecycle import create_project_db
 from typedb_brain.adapters.typedb.queries import SCHEMA_VERSION
 from typedb_brain.core.boundary import threshold_literal
+from typedb_brain.infra.settings import connect
 
 pytestmark = pytest.mark.integration
 
@@ -135,6 +138,114 @@ def test_failed_init_leaves_no_database(driver, fresh_slug, monkeypatch):
         create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
     assert re.search(r"failed \(\w+\)", str(e.value))
     assert not driver.databases.contains("test_" + fresh_slug)
+
+
+class _Databases:
+    """Delegates to the real databases; contains() can be forced and delete() can be made to fail."""
+
+    def __init__(self, real, *, contains=None, delete_fails=False):
+        self._real, self._contains, self._delete_fails = real, contains, delete_fails
+
+    def contains(self, name):
+        return (
+            self._contains(self._real, name)
+            if self._contains
+            else self._real.contains(name)
+        )
+
+    def get(self, name):
+        db = self._real.get(name)
+        if self._delete_fails:
+            db = types.SimpleNamespace(delete=_boom)
+        return db
+
+    def __getattr__(self, attr):
+        return getattr(self._real, attr)
+
+
+def _boom():
+    raise RuntimeError("delete refused")
+
+
+class _Driver:
+    def __init__(self, real, **kw):
+        self._real, self.databases = real, _Databases(real.databases, **kw)
+
+    def __getattr__(self, attr):
+        return getattr(self._real, attr)
+
+
+def test_concurrent_inits_one_wins_and_nothing_is_deleted(settings, fresh_slug, driver):
+    # both callers pass the contains() check before either creates: the worst interleaving
+    barrier = threading.Barrier(2, timeout=30)
+
+    def racing_contains(real, name):
+        found = real.contains(name)
+        barrier.wait()
+        return found
+
+    results = []
+
+    def run():
+        mine = connect(settings, timeout_ms=60_000)
+        try:
+            wrapped = _Driver(mine, contains=racing_contains)
+            try:
+                results.append(
+                    create_project_db(wrapped, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+                )
+            except Exception as e:  # noqa: BLE001 - the outcome is what is asserted
+                results.append(e)
+        finally:
+            mine.close()
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    names = [r for r in results if isinstance(r, str)]
+    errors = [r for r in results if isinstance(r, Exception)]
+    assert names == ["test_" + fresh_slug]
+    assert len(errors) == 1 and isinstance(errors[0], ProjectExists)
+    meta = inspect_project(
+        driver, TEST_NAMING, fresh_slug
+    )  # the winner's database survives
+    assert meta.schema_version == SCHEMA_VERSION
+    db = Scratch(driver, "test_" + fresh_slug)
+    assert len(db.read("match $m isa brain_meta; select $m;")) == 1
+
+
+def test_a_failing_init_never_drops_a_database_it_could_not_prove_it_created(
+    driver, fresh_slug
+):
+    # another caller holds the schema lock on a database this call believes it just created
+    name = "test_" + fresh_slug
+    driver.databases.create(name)
+    stale = _Driver(driver, contains=lambda real, n: False)
+    with (
+        driver.transaction(name, TransactionType.SCHEMA),
+        pytest.raises(InitFailed, match=r"not removed.*concurrent init") as e,
+    ):
+        create_project_db(
+            stale, TEST_NAMING, fresh_slug, TEST_EMBEDDING, lock_timeout_ms=500
+        )
+    assert name in str(e.value)
+    assert driver.databases.contains(name)
+
+
+def test_a_failed_cleanup_is_reported_with_the_database_name(
+    driver, fresh_slug, monkeypatch
+):
+    monkeypatch.setattr(queries, "INSERT_BRAIN_META", "match $x isa nothing;")
+    with pytest.raises(InitFailed) as e:
+        create_project_db(
+            _Driver(driver, delete_fails=True), TEST_NAMING, fresh_slug, TEST_EMBEDDING
+        )
+    message = str(e.value)
+    assert "test_" + fresh_slug in message and "remains" in message
+    assert "delete it" in message
+    assert driver.databases.contains("test_" + fresh_slug)  # fresh_slug deletes it
 
 
 # --- schema v1 ---------------------------------------------------------------
