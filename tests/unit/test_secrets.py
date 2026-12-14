@@ -2,6 +2,7 @@
 
 import pytest
 from secret_corpus import ALNUM, ANT, draw, leaked
+
 from typedb_brain.core.secrets import (
     EGRESS_UNAVAILABLE,
     REDACTED,
