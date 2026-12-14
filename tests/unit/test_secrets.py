@@ -184,3 +184,13 @@ def test_exact_value_with_interleaved_separators_is_masked():
     zw = chr(0x200B)
     out = make(exact_values=lambda: [v]).clean(f"x {v[:12]}{zw}{v[12:]} y")
     assert not leaked(out, v) and v[:8] not in out and v[-8:] not in out
+
+
+def test_exact_value_that_is_short_once_separators_are_stripped_still_matches_literally():
+    v = "ab1+cd2+e"  # fake; 9 characters, 7 once the "+" separators are stripped
+    f = make(exact_values=lambda: [v])
+    assert v not in f.clean("x " + v + " y")
+    assert v not in redact("x " + v + " y", [v])
+    parts = ["x ab1+c", "d2+e y"]  # the literal value only exists in the glued parts
+    out = f.clean_window(parts)
+    assert not any("ab1" in p or "d2+e" in p for p in out)

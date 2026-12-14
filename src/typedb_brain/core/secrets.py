@@ -289,6 +289,16 @@ def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
     return spans
 
 
+def _literal_spans(text: str, exact: Iterable[str]) -> list[Span]:
+    """Known secret values as written (8+ characters), however short they are once stripped."""
+    return [
+        m.span()
+        for value in exact
+        if len(value) >= 8
+        for m in re.finditer(re.escape(value), text)
+    ]
+
+
 def _exact_spans(sq: str, idx: list[int], exact: Iterable[str]) -> list[Span]:
     """Known secret values, found in the separator-free text so a split or interleaved one is caught."""
     spans = []
@@ -305,7 +315,12 @@ def _exact_spans(sq: str, idx: list[int], exact: Iterable[str]) -> list[Span]:
 
 def _spans(text: str, exact: Iterable[str]) -> list[Span]:
     sq, idx = _strip(text)
-    return _direct_spans(text) + _squashed_spans(sq, idx) + _exact_spans(sq, idx, exact)
+    return (
+        _direct_spans(text)
+        + _squashed_spans(sq, idx)
+        + _literal_spans(text, exact)
+        + _exact_spans(sq, idx, exact)
+    )
 
 
 def _merge(spans: Iterable[Span]) -> list[Span]:
@@ -346,7 +361,11 @@ def redact_window(parts: Sequence[str], exact: Iterable[str] = ()) -> list[str]:
     def shift(p: int) -> int:
         return p + 2 * bisect.bisect_right(ends, p)
 
-    spans += [(shift(s), shift(e - 1) + 1) for s, e in _direct_spans("".join(parts))]
+    glued = "".join(parts)
+    spans += [
+        (shift(s), shift(e - 1) + 1)
+        for s, e in _direct_spans(glued) + _literal_spans(glued, exact)
+    ]
     spans = _merge(spans)
     out, offset = [], 0
     for part in parts:
