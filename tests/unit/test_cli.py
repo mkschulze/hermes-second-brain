@@ -137,3 +137,11 @@ def test_foreign_exception_prints_code_only_and_closes_driver(monkeypatch, capsy
     err = capsys.readouterr().err
     assert "CNT9" in err and SECRET not in err
     assert driver.closed
+
+
+def test_missing_explicit_env_file_is_named(clean_env, no_connect, capsys):
+    missing = clean_env / "typo.env"
+    assert cli.main(["--env-file", str(missing), "init", "ok"]) == 1
+    err = capsys.readouterr().err
+    assert f"env file not found: {missing}" in err
+    assert "missing settings" not in err
