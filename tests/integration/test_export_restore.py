@@ -157,6 +157,21 @@ def test_manifest_that_omits_a_needed_file_is_refused(
     assert not driver.databases.contains(TEST_NAMING.db_name(target_slug))
 
 
+def test_malformed_manifest_is_refused_before_anything_is_created(
+    driver, settings, populated, target_slug, tmp_path, capsys
+):
+    assert run(settings, "export", populated, "--out", str(tmp_path)) == 0
+    out = export_dir_of(tmp_path)
+    manifest = json.loads((out / "manifest.json").read_text())
+    # file hashes stay valid: the manifest itself is unhashed
+    manifest["counts"] = [1, 2]
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    capsys.readouterr()
+    assert run(settings, "restore", target_slug, "--from", str(out)) == 1
+    assert "not a valid export manifest" in capsys.readouterr().err
+    assert not driver.databases.contains(TEST_NAMING.db_name(target_slug))
+
+
 def test_export_of_a_missing_project_is_refused(settings, fresh_slug, tmp_path, capsys):
     assert run(settings, "export", fresh_slug, "--out", str(tmp_path)) == 1
     assert "does not exist" in capsys.readouterr().err

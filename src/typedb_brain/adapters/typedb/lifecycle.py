@@ -108,11 +108,7 @@ def restore_project_db(
         raise RestoreFailed(f"manifest does not list {', '.join(missing)}")
     if fmt == "jsonl":
         return _restore_jsonl(driver, naming, slug, export_dir, secret_filter)
-    try:
-        attribute = manifest["embedding"]["attribute"]
-        queries.count_owned(attribute)  # shape check before a database exists
-    except (KeyError, TypeError, ValueError):
-        raise RestoreFailed("manifest has an invalid embedding config") from None
+    attribute = manifest["embedding"]["attribute"]  # shape checked by read_manifest
     try:
         # schema as a string, not a path (P2 Pitfall 10); [SYR8] leaves no partial database
         driver.databases.import_from_file(

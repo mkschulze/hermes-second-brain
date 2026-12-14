@@ -21,6 +21,7 @@ from ...core.identifiers import (
     Origin,
     SourceKind,
 )
+from ...core.project import EmbeddingConfig
 from ...core.secrets import FilterRefused
 from ...infra import pins
 from . import queries
@@ -37,6 +38,13 @@ NATIVE_FILES = ("schema.typeql", "data.typedb")
 def _total(tx, query: str) -> int:
     rows = list(tx.query(query).resolve().as_concept_rows())
     return rows[0].get("total").try_get_value() if rows else 0
+
+
+def _count_keys(attribute: str) -> list[str]:
+    return [
+        *queries.COUNTED_TYPES,
+        *(f"note.{a}" for a in (attribute, "external_ref", "last_used_at")),
+    ]
 
 
 def _count_all(tx, attribute: str) -> dict[str, int]:
@@ -190,21 +198,46 @@ def _write_jsonl(tx, path: Path, header: dict, attribute: str) -> dict[str, int]
     return counts
 
 
+def _check_manifest_shape(manifest: dict) -> None:
+    """Types, required keys and known count names; ValueError/KeyError/TypeError on any deviation."""
+    if manifest["format"] != MANIFEST_FORMAT:
+        raise ValueError
+    files = manifest["files"]
+    if not isinstance(files, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in files.items()
+    ):
+        raise ValueError
+    if not all(isinstance(manifest[k], str) for k in ("project", "db_name")):
+        raise ValueError
+    if type(manifest["schema_version"]) is not int:
+        raise ValueError
+    config = EmbeddingConfig(
+        **manifest["embedding"]
+    )  # TypeError/ValueError when malformed
+    counts = manifest["counts"]
+    if not isinstance(counts, dict) or counts.keys() != set(
+        _count_keys(config.attribute)
+    ):
+        raise ValueError
+    if not all(type(v) is int and v >= 0 for v in counts.values()):
+        raise ValueError
+
+
 def read_manifest(export_dir: Path) -> dict:
-    """Parse manifest.json and verify the sha256 of every listed file; names the file, never contents."""
+    """Parse manifest.json, check its whole shape, then the sha256 of every listed file.
+
+    Names the file, never contents. Runs before restore creates anything, so a malformed
+    manifest leaves no database behind.
+    """
     export_dir = Path(export_dir)
     try:
         manifest = json.loads((export_dir / "manifest.json").read_text("utf-8"))
-        files = manifest["files"]
-        if manifest["format"] != MANIFEST_FORMAT or not isinstance(files, dict):
-            raise ValueError
-        for key in ("project", "schema_version", "embedding", "counts"):
-            manifest[key]
+        _check_manifest_shape(manifest)
     except (OSError, ValueError, KeyError, TypeError):
         raise RestoreFailed(
             "manifest.json is missing or not a valid export manifest"
         ) from None
-    for name, digest in files.items():
+    for name, digest in manifest["files"].items():
         if Path(name).name != name or not (export_dir / name).is_file():
             raise RestoreFailed(
                 f"export file {name!r} is missing or has an invalid name"
