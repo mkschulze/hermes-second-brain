@@ -230,7 +230,7 @@ _FAMILIES = (
     ),
     _family(
         "bearer",
-        r"(?i)\b(?:bearer|token)\s+(?P<body>[A-Za-z0-9._~+/=-]{24,512})",
+        r"(?i)\b(?:bearer|token)\s+(?P<body>(?:[A-Za-z0-9._~+/=%|-]|:(?!//)){24,512})",
         body_rule=True,
         squash=False,
     ),
@@ -265,6 +265,8 @@ def _is_separator(ch: str) -> bool:
 
 # the rest of a token after a capped match: up to whitespace or a quote (possessive, so linear)
 _TAIL = re.compile(r"[^\s'\"]*+")
+# a bearer token may hold %, : and | (percent-encoding, user:token); it ends at a delimiter
+_BEARER_TAIL = re.compile(r"[^\s'\",;]*+")
 _CAP = 512  # the cap of the unquoted keyword value; a prefix key may also be longer than its cap
 _QUOTES = "'\""
 
@@ -278,10 +280,8 @@ def _plain(body: str) -> str:
 
 def _capped(fam: _Family, body: str | None) -> bool:
     """Whether the match may have stopped at its length cap, with the token running on."""
-    if fam.name == "bearer":
-        return body is not None and len(body) == _CAP
     if not fam.rescan:
-        return fam.squash or fam.name == "jwt"
+        return fam.squash or fam.name in ("jwt", "bearer")
     # keyword families: only an unquoted value that hit the cap (a quoted one ends at its quote)
     return (
         body is not None
@@ -305,7 +305,13 @@ def _scan(text: str) -> list[Span]:
             if _capped(fam, body):
                 # mask the rest of the token too, so no tail of a long key survives; reach
                 # remembers how far an earlier match already scanned (one forward pass in all)
-                end = reach if end <= reach else _TAIL.match(text, end).end()
+                end = (
+                    reach
+                    if end <= reach
+                    else (_BEARER_TAIL if fam.name == "bearer" else _TAIL)
+                    .match(text, end)
+                    .end()
+                )
                 reach = max(reach, end)
             pos = m.start("body") if fam.rescan else match_end
             # trailing sentence punctuation is no "symbol" ("the secret is everything.")

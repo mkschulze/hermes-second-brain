@@ -193,6 +193,7 @@ BENIGN: list[str] = [
     "an API key is required for this endpoint.",
     "PWD=/Users/x/dev/typedb_brain and basic auth is described in the docs",
     "Authorization: Basic",
+    "the token https://example.com/docs/auth-flow-overview is documented",
     "PWD=/home/user/project and PWD: ~/dev and PWD=C:\\Users\\x\\dev",
 ]
 
@@ -501,6 +502,18 @@ SINGLE += [
         f"sk-ant-{_PLACEHOLDER},{ANT}",
         ANT,
     ),
+]
+
+# A bearer token with %, : or | in it is masked to its end.
+_BT = drawd(ALNUM, 30)
+_BT_REST = drawd(ALNUM, 20)
+SINGLE += [
+    ("bearer-percent", f"Authorization: Bearer {_BT}%2F{_BT_REST}%3D end", _BT_REST),
+    ("bearer-percent-head", f"Bearer {_BT}%2F{_BT_REST}", _BT),
+    ("bearer-user-colon", f"Bearer user:{_BT_REST}{_BT} end", _BT_REST + _BT),
+    ("bearer-colon-tail", f"Bearer {_BT}:{_BT_REST} end", _BT_REST),
+    ("bearer-pipe", f"Bearer a|{_BT_REST}{_BT} end", _BT_REST + _BT),
+    ("bearer-pipe-tail", f"Bearer {_BT}|{_BT_REST}", _BT_REST),
 ]
 
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
