@@ -20,6 +20,7 @@ Every write into a project database is safe by design: secrets are filtered at o
 
 ### Secret filter (SAFE-01)
 - Tighter matching over fail-closed bias for ambiguous text: a suspected key body must contain a digit or symbol (the squashed split-key pass included), so benign hyphenated prose such as 'pa-ra-graph and pa-th-finder' is not masked; the corpus keeps a documented list of accepted false negatives (oddly shaped real keys) to extend as new formats appear
+- Amendment 2026-12-14 (code review WR-01, user decision): tighter matching applies to ambiguous text only (prefix keys such as pa-/sk-, split-key squash pass, prose 'the password is ...'); an EXPLICIT assignment after a secret keyword with `=` or `:` (password, secret, token, api key, ...) masks any value of 8+ characters, letters-only included (e.g. `password: correcthorsebatterystaple`)
 - Credentials only: the filter does not mask personal identifiers (German tax ID / Steuer-ID, IBAN); they may be stored and recalled in the project database
 
 ### CLI and database lifecycle
