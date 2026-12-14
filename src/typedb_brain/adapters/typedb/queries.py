@@ -321,3 +321,49 @@ LINK_COUNTS = (
     "given $i: string; "
     "match $n isa note, has note_id == $i; $l isa note_link, links ($n); select $i, $l;"
 )
+
+
+# --- concept leg, expansion and trace diagnostics (Plan 03-08). Never like, or, or not {} here
+# (typedb#8061, #8062/#8065); policy is the is_recallable / is_approved schema functions. ---
+
+# reverse contains: the bound query text contains the stored concept name (6 ms at 10k concepts)
+CONCEPTS_IN_TEXT = (
+    "given $q: string; "
+    "match $c isa concept, has concept_name $cn; $q contains $cn; select $cn;"
+)
+# every mention relation of the concept counts, recallable or not; counted in Python per name
+CONCEPT_MENTION_COUNTS = (
+    "given $cn: string; "
+    "match $c isa concept, has concept_name == $cn; $m isa mention, links (concept: $c); "
+    "select $cn, $m;"
+)
+CONCEPT_NOTES = (
+    "given $cn: string; "
+    "match $c isa concept, has concept_name == $cn; mention (note: $x, concept: $c); "
+    "let $ok in is_recallable($x); $x has note_id $i; select $cn, $i;"
+)
+NOTE_CONCEPTS = (
+    "given $i: string; "
+    "match $x isa note, has note_id == $i; mention (note: $x, concept: $c); "
+    "$c has concept_name $cn; select $i, $cn;"
+)
+# any note_link kind, either direction; supersession labels and the seed itself are dropped in Python
+NEIGHBOURS = (
+    "given $i: string; "
+    "match $a isa note, has note_id == $i; $l isa! $lt, links ($a, $b); $lt sub note_link; "
+    "$b isa note; let $ok in is_recallable($b); $b has note_id $j; select $i, $j, $lt;"
+)
+EXCLUDED_RETRACTED = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; retraction (note: $n); select $i;"
+)
+EXCLUDED_REVIEW = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; $r isa review, links (note: $n), has decision $d; "
+    "select $i, $d;"
+)
+EXCLUDED_SUPERSEDED_BY = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; supersession (older: $n, newer: $m); "
+    "let $ok in is_approved($m); $m has note_id $by; select $i, $by;"
+)

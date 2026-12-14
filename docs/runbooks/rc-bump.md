@@ -57,6 +57,13 @@ Run every command from the repository root. Never remove a volume (no `-v` flag 
 
    This re-checks the driver facts on the new RC. Expect every test passed and the #8061 canary as `1 xfailed`. Update `docs/driver-facts.md` where a fact changed.
 
+   Two files in that run are must-pass for recall:
+
+   - `tests/integration/test_recall_policy.py` (the recall policy mirror: `is_approved` / `is_recallable` against the Python oracle)
+   - `tests/integration/test_recall_shapes.py` (S1 parity against a numpy brute force, and every recall query shape after the 1.5 s statistics wait)
+
+   A failure in either means recall is not trustworthy on that RC: roll back (see below).
+
 ## Rollback
 
 Revert the step 2 and step 4 edits (old image, old volume name), `docker compose down`, `scripts/brain-up`. The old volume was never modified.
