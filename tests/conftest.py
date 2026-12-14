@@ -7,10 +7,16 @@ from pathlib import Path
 import pytest
 from typedb.driver import TransactionType
 
+from typedb_brain.adapters.typedb.lifecycle import create_project_db
+from typedb_brain.core.project import EmbeddingConfig, NamePolicy
 from typedb_brain.infra.provision import read_env_file
 from typedb_brain.infra.settings import Settings, SettingsError, connect
 
 TEST_DB_PREFIX = "test_"
+TEST_NAMING = NamePolicy(TEST_DB_PREFIX)
+TEST_EMBEDDING = EmbeddingConfig(
+    model_id="test/fake-8", dim=8, doc_prefix="d: ", query_prefix="q: "
+)
 _ROOT = Path(__file__).resolve().parents[1]
 _START_HINT = "start the server with scripts/brain-up and run: uv run --env-file .env pytest -m integration"
 
@@ -118,3 +124,21 @@ def scratch(driver):
     finally:
         if name.startswith(TEST_DB_PREFIX) and driver.databases.contains(name):
             driver.databases.get(name).delete()
+
+
+@pytest.fixture
+def fresh_slug(driver):
+    """A new project slug; its test_ database is deleted afterwards if it exists."""
+    slug = "t" + uuid.uuid4().hex
+    yield slug
+    name = TEST_NAMING.db_name(slug)
+    assert name.startswith(TEST_DB_PREFIX)
+    if driver.databases.contains(name):
+        driver.databases.get(name).delete()
+
+
+@pytest.fixture
+def project_slug(driver, fresh_slug):
+    """A slug whose project database exists with schema v1 and TEST_EMBEDDING."""
+    create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+    return fresh_slug

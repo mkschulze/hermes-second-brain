@@ -1,0 +1,69 @@
+define
+  attribute note_id,             value string;
+  attribute concept_name,        value string;
+  attribute session_id,          value string;
+  attribute episode_id,          value string;
+  attribute meta_key,            value string;
+  attribute content,             value string;
+  attribute transcript,          value string;
+  attribute content_hash,        value string;
+  attribute origin,              value string @values("extraction", "memory_write", "agent_tool", "user", "cli", "import");
+  attribute external_ref,        value string;
+  attribute valid_from,          value datetime;
+  attribute recorded_at,         value datetime;
+  attribute last_used_at,        value datetime;
+  attribute decision,            value string @values("accepted", "rejected");
+  attribute decided_at,          value datetime;
+  attribute decided_by,          value string;
+  attribute retracted_at,        value datetime;
+  attribute retracted_by,        value string;
+  attribute retraction_reason,   value string;
+  attribute extraction_version,  value string;
+  attribute model_id,            value string;
+  attribute schema_version,      value integer;
+  attribute embedding_attribute, value string;
+  attribute embedding_model_id,  value string;
+  attribute embedding_dim,       value integer;
+  attribute embedding_doc_prefix,   value string;
+  attribute embedding_query_prefix, value string;
+  attribute embedding,           value vector(__EMBEDDING_DIM__, "float32") @index(hnsw:cosine);
+
+  entity note @abstract,
+    owns note_id @key, owns content @card(1), owns content_hash @card(1),
+    owns valid_from @card(1), owns recorded_at @card(1), owns origin @card(1),
+    owns last_used_at @card(0..1), owns embedding @card(0..1), owns external_ref @card(0..),
+    plays supersession:newer, plays supersession:older,
+    plays note_link:source, plays note_link:target,
+    plays mention:note, plays derivation:note,
+    plays review:note @card(0..1), plays retraction:note @card(0..1);
+  entity user_preference    sub note;
+  entity project_fact       sub note;
+  entity architectural_rule sub note;
+  entity learned_workflow   sub note;
+
+  entity concept, owns concept_name @key, plays mention:concept;
+  entity session, owns session_id @key, owns recorded_at @card(1),
+    plays session_episode:session, plays derivation:source;
+  entity episode, owns episode_id @key, owns transcript @card(1), owns recorded_at @card(1),
+    plays session_episode:episode, plays derivation:source;
+  entity brain_meta, owns meta_key @key,
+    owns schema_version @card(1), owns embedding_attribute @card(1), owns embedding_model_id @card(1),
+    owns embedding_dim @card(1), owns embedding_doc_prefix @card(1), owns embedding_query_prefix @card(1),
+    owns recorded_at @card(1);
+
+  relation session_episode, relates session @card(1), relates episode @card(1);
+  relation mention,    relates note @card(1), relates concept @card(1);
+  relation derivation, relates source @card(1), relates note @card(1),
+    owns extraction_version @card(0..1), owns model_id @card(0..1);
+  relation review,     relates note @card(1),
+    owns decision @card(1), owns decided_at @card(1), owns decided_by @card(1);
+  relation retraction, relates note @card(1),
+    owns retracted_at @card(1), owns retracted_by @card(1), owns retraction_reason @card(0..1);
+
+  relation note_link @abstract, relates source @card(1), relates target @card(1),
+    owns recorded_at @card(1), owns origin @card(1);
+  relation supports     sub note_link;
+  relation refines      sub note_link;
+  relation contradicts  sub note_link;
+  relation related      sub note_link;
+  relation supersession sub note_link, relates newer as source, relates older as target;

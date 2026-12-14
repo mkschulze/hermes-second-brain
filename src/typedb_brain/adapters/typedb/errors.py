@@ -1,0 +1,40 @@
+"""Error codes and the package's exceptions. Messages carry names, numbers and codes, never driver text (D-13)."""
+
+import re
+
+_CODE = re.compile(r"\[([A-Z]{2,4}\d+)\]")
+
+
+def error_code(e: BaseException) -> str:
+    """First [CODE] of a driver error, else the class name; never the message (it echoes keys and values)."""
+    msg = getattr(e, "message", "") or ""
+    m = _CODE.search(msg)
+    return m.group(1) if m else type(e).__name__
+
+
+class BrainError(Exception):
+    pass
+
+
+class ProjectMissing(BrainError):
+    pass
+
+
+class ProjectExists(BrainError):
+    pass
+
+
+class NotInitialised(BrainError):
+    pass
+
+
+class SchemaMismatch(BrainError):
+    pass
+
+
+class EmbeddingMismatch(BrainError):
+    pass
+
+
+class InitFailed(BrainError):
+    pass
