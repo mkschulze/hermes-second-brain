@@ -8,7 +8,9 @@ The build follows the research order and its hard dependencies. First, the brain
 
 - 🚧 **v1.0** Second Brain v1
 
-## Phases
+## 🚧 v1.0 Second Brain v1
+
+### Phases
 
 **Phase Numbering:**
 - Integer phases (1, 2, 3): Planned milestone work
@@ -23,7 +25,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools
 - [ ] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release
 
-## Phase Details
+### Phase Details
 
 ### Phase 1: TypeDB Infrastructure & Driver Facts
 **Goal**: The brain's own TypeDB server is running. The driver facts that the schema and recall depend on are proven by tests, not assumed.
