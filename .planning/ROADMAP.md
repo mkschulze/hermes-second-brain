@@ -55,12 +55,12 @@ Plans:
   3. The injection tests pass. Text containing quotes, backslashes, NUL and TypeQL payloads is stored and read back byte-exact through bound parameters. A database name, type label or link kind that is not on the allow-list is rejected before any query is sent.
   4. Stored knowledge keeps its history. Notes carry UTC `valid_from` and `recorded_at`. A supersession leaves the older note intact, and only `last_used_at` can change. `external_ref` IDs are stored but never dereferenced. `brain_meta` records the embedding model id, dimension and prefix config, and opening a database with a mismatched embedding config or `schema_version` is refused.
   5. User can export a project database (native and JSONL) and restore it on a fresh server with identical counts. The RC-bump runbook requires an export before any version change.
-**Plans**: 6 plans
+**Plans**: 2/6 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 02-01-PLAN.md — Secret filter (local layer first, fail closed, CleanText choke point) with the full corpus incl. split keys and accepted false negatives; closed enums and strict id shapes (Docker-free, wave 1)
-- [ ] 02-02-PLAN.md — Project database library: create_project_db (single creator, schema v1 + brain_meta in one transaction), the open_project gate and its refusals, migration loader, structural single-creator test (wave 1)
+- [x] 02-01-PLAN.md — Secret filter (local layer first, fail closed, CleanText choke point) with the full corpus incl. split keys and accepted false negatives; closed enums and strict id shapes (Docker-free, wave 1)
+- [x] 02-02-PLAN.md — Project database library: create_project_db (single creator, schema v1 + brain_meta in one transaction), the open_project gate and its refusals, migration loader, structural single-creator test (wave 1)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 02-03-PLAN.md — `brain` CLI with `init` and `migrate`, the versioned migration runner with a test-only 0002 and a concurrent-runner test (wave 2)
@@ -133,7 +133,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
-| 2. Safety Kernel & Schema v1 | 0/TBD | Not started | - |
+| 2. Safety Kernel & Schema v1 | 2/6 | In Progress | - |
 | 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
