@@ -7,8 +7,11 @@ from pathlib import Path
 import pytest
 from typedb.driver import TransactionType
 
+from typedb_brain.adapters.typedb.connection import open_project
 from typedb_brain.adapters.typedb.lifecycle import create_project_db
+from typedb_brain.adapters.typedb.repository import Repository
 from typedb_brain.core.project import EmbeddingConfig, NamePolicy
+from typedb_brain.core.secrets import SecretFilter
 from typedb_brain.infra.provision import read_env_file
 from typedb_brain.infra.settings import Settings, SettingsError, connect
 
@@ -142,3 +145,23 @@ def project_slug(driver, fresh_slug):
     """A slug whose project database exists with schema v1 and TEST_EMBEDDING."""
     create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
     return fresh_slug
+
+
+@pytest.fixture
+def secret_filter():
+    """Local layer only and no environment values, so the test machine's environment changes nothing."""
+    return SecretFilter(exact_values=tuple)
+
+
+@pytest.fixture
+def repo(driver, project_slug):
+    return Repository(
+        driver,
+        open_project(driver, TEST_NAMING, project_slug, embedding=TEST_EMBEDDING),
+    )
+
+
+@pytest.fixture
+def db(driver, project_slug):
+    """Raw read/write access to the project database of the repo fixture."""
+    return Scratch(driver, TEST_NAMING.db_name(project_slug))

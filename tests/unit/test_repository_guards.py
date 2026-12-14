@@ -1,0 +1,201 @@
+"""run_write retry rules and the Repository's validation, with fake drivers (no server)."""
+
+import datetime as dtm
+import logging
+
+import pytest
+from conftest import TEST_EMBEDDING
+from typedb.driver import TypeDBDriverException
+
+from typedb_brain.adapters.typedb.connection import OpenProject
+from typedb_brain.adapters.typedb.errors import WriteFailed
+from typedb_brain.adapters.typedb.repository import Repository, run_write
+from typedb_brain.core.identifiers import (
+    Decision,
+    LinkKind,
+    NoteKind,
+    Origin,
+    SourceKind,
+)
+from typedb_brain.core.secrets import SecretFilter
+
+T = dtm.datetime(2026, 12, 13, 12, 0, tzinfo=dtm.UTC)
+NAIVE = dtm.datetime(2026, 12, 13, 12, 0)
+GOOD = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+CLEAN = SecretFilter(exact_values=tuple).clean("text")
+
+
+class FakeAnswer:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def as_concept_rows(self):
+        return iter(range(self._rows))
+
+
+class FakeTx:
+    def __init__(self, driver):
+        self.driver = driver
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def query(self, text, given_rows=None):
+        self.driver.queries.append((text, given_rows))
+        return self
+
+    def resolve(self):
+        return FakeAnswer(1)
+
+    def commit(self):
+        failures = self.driver.commit_failures
+        if failures:
+            raise TypeDBDriverException(failures.pop(0))
+
+
+class FakeDriver:
+    def __init__(self, commit_failures=()):
+        self.commit_failures = list(commit_failures)
+        self.opened = 0
+        self.queries = []
+
+    def transaction(self, db_name, tx_type):
+        self.opened += 1
+        return FakeTx(self)
+
+
+def work(q):
+    return q("insert x", [{"a": 1}])
+
+
+def test_stc2_is_retried_then_succeeds():
+    d = FakeDriver(["[STC2] conflict", "[STC2] conflict"])
+    assert run_write(d, "test_x", work, backoff_s=0) == 1
+    assert d.opened == 3
+
+
+def test_other_code_fails_after_one_attempt():
+    d = FakeDriver(["[CNT9] key 'secret-value' violated"])
+    with pytest.raises(WriteFailed) as e:
+        run_write(d, "test_x", work, backoff_s=0)
+    assert e.value.code == "CNT9"
+    assert str(e.value) == "write failed (CNT9)"
+    assert e.value.__cause__ is None
+    assert d.opened == 1
+
+
+def test_stc2_every_attempt_gives_up():
+    d = FakeDriver(["[STC2] a"] * 5)
+    with pytest.raises(WriteFailed) as e:
+        run_write(d, "test_x", work, attempts=3, backoff_s=0)
+    assert e.value.code == "STC2"
+    assert d.opened == 3
+
+
+def test_failure_logs_code_only(caplog):
+    d = FakeDriver(["[CNT9] key 'secret-value' violated"])
+    with caplog.at_level(logging.DEBUG), pytest.raises(WriteFailed):
+        run_write(d, "test_x", work, backoff_s=0)
+    assert "CNT9" in caplog.text
+    assert "secret-value" not in caplog.text
+
+
+# --- validation happens before any query is sent (SAFE-02) ---
+
+
+class ExplodingDriver:
+    def __getattr__(self, name):
+        raise AssertionError("driver touched")
+
+
+@pytest.fixture
+def guarded():
+    return Repository(ExplodingDriver(), OpenProject("test_x", 1, TEST_EMBEDDING))
+
+
+def note(repo, **over):
+    args = {
+        "note_id": "n1",
+        "kind": NoteKind.PROJECT_FACT,
+        "content": CLEAN,
+        "valid_from": T,
+        "origin": Origin.USER,
+    }
+    args.update(over)
+    return repo.add_note(
+        args.pop("note_id"), args.pop("kind"), args.pop("content"), **args
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"kind": "project_fact"},
+        {"origin": "user"},
+        {"content": "plain str"},
+        {"external_refs": "taxkg:a"},
+        {"embedding": "01234567"},
+    ],
+)
+def test_type_errors_before_the_driver(guarded, bad):
+    with pytest.raises(TypeError):
+        note(guarded, **bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"note_id": "a b"},
+        {"note_id": "taxon\n"},
+        {"note_id": "x\x00"},
+        {"embedding": GOOD[:7]},
+        {"embedding": [*GOOD, 0.9]},
+        {"embedding": [float("nan"), *GOOD[1:]]},
+        {"embedding": [0.0] * 8},
+        {"valid_from": NAIVE},
+        {"external_refs": ("Tax:x",)},
+    ],
+)
+def test_value_errors_before_the_driver(guarded, bad):
+    with pytest.raises(ValueError):
+        note(guarded, **bad)
+
+
+def test_type_errors_in_other_methods(guarded):
+    with pytest.raises(TypeError):
+        guarded.add_link("supports", "a", "b", origin=Origin.USER)
+    with pytest.raises(TypeError):
+        guarded.add_link("supports; delete $n isa note;", "a", "b", origin=Origin.USER)
+    with pytest.raises(TypeError):
+        guarded.add_derivation("n1", source_kind="session", source_id="s1")
+    with pytest.raises(TypeError):
+        guarded.record_review("n1", "accepted", decided_by="u")
+    with pytest.raises(TypeError):
+        guarded.add_mention("n1", "plain concept")
+    with pytest.raises(TypeError):
+        guarded.add_concept("plain concept")
+    with pytest.raises(TypeError):
+        guarded.add_episode("e1", "s1", "plain transcript")
+    with pytest.raises(TypeError):
+        guarded.restore_retraction("n1", retracted_at=T, retracted_by="u", reason="x")
+
+
+def test_value_errors_in_other_methods(guarded):
+    with pytest.raises(ValueError):
+        guarded.add_link(LinkKind.SUPPORTS, "a", "a", origin=Origin.USER)
+    with pytest.raises(ValueError):
+        guarded.supersede("a", "a", origin=Origin.USER)
+    with pytest.raises(ValueError):
+        guarded.touch_last_used("n1", NAIVE)
+    with pytest.raises(ValueError):
+        guarded.record_review("n1", Decision.ACCEPTED, decided_by="u", decided_at=NAIVE)
+    with pytest.raises(ValueError):
+        guarded.add_derivation("n1", source_kind=SourceKind.SESSION, source_id="s 1")
+
+
+def test_repository_needs_an_open_project():
+    with pytest.raises(TypeError):
+        Repository(ExplodingDriver(), "test_x")
