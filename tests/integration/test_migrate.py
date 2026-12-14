@@ -19,9 +19,10 @@ from typedb_brain.core.boundary import threshold_literal
 
 pytestmark = pytest.mark.integration
 
-# D-15: the migration that proves the runner exists only here, never in the package
+# D-15: the migration that proves the runner exists only here, never in the package;
+# it sits one above the newest shipped migration, so it follows the code version
 TEST_0002 = Migration(
-    2,
+    queries.SCHEMA_VERSION + 1,
     "test_additive",
     "define attribute test_marker, value string; "
     "note owns test_marker @card(0..1); "
@@ -85,8 +86,8 @@ def populated(driver, project_slug):
 def test_migrate_populated_database_keeps_data(driver, populated, with_0002):
     before = counts(populated)
     assert sum(before[k] for k in KINDS) == 20 and before["supersession"] == 5
-    assert migrate(driver, populated.name, with_0002) == [2]
-    assert read_meta(driver, populated.name).schema_version == 2
+    assert migrate(driver, populated.name, with_0002) == [TEST_0002.version]
+    assert read_meta(driver, populated.name).schema_version == TEST_0002.version
     assert counts(populated) == before
     populated.write(
         INSERT_NOTE.format(kind="project_fact").replace(
@@ -102,9 +103,9 @@ def test_migrate_populated_database_keeps_data(driver, populated, with_0002):
 
 
 def test_migrate_replay_is_a_noop(driver, populated, with_0002):
-    assert migrate(driver, populated.name, with_0002) == [2]
+    assert migrate(driver, populated.name, with_0002) == [TEST_0002.version]
     assert migrate(driver, populated.name, with_0002) == []
-    assert read_meta(driver, populated.name).schema_version == 2
+    assert read_meta(driver, populated.name).schema_version == TEST_0002.version
 
 
 def test_concurrent_runners_apply_a_migration_exactly_once(
@@ -129,23 +130,23 @@ def test_concurrent_runners_apply_a_migration_exactly_once(
     print(f"concurrent runners took {time.monotonic() - started:.2f}s")
     assert not any(t.is_alive() for t in threads)
     assert errors == []
-    assert sorted(v for r in results for v in r) == [2]
-    assert read_meta(driver, populated.name).schema_version == 2
+    assert sorted(v for r in results for v in r) == [TEST_0002.version]
+    assert read_meta(driver, populated.name).schema_version == TEST_0002.version
 
 
 def test_stale_version_read_is_rechecked_under_the_lock(
     driver, populated, with_0002, monkeypatch
 ):
-    """A1 deterministically: the runner saw version 1, a rival already applied 2."""
-    assert migrate(driver, populated.name, with_0002) == [2]
+    """A1 deterministically: the runner saw the version before, a rival already applied TEST_0002."""
+    assert migrate(driver, populated.name, with_0002) == [TEST_0002.version]
     stale = read_meta(driver, populated.name)
     monkeypatch.setattr(
         migrate_module,
         "read_meta",
-        lambda d, n: dataclasses.replace(stale, schema_version=1),
+        lambda d, n: dataclasses.replace(stale, schema_version=TEST_0002.version - 1),
     )
     assert migrate(driver, populated.name, with_0002) == []
-    assert read_meta(driver, populated.name).schema_version == 2
+    assert read_meta(driver, populated.name).schema_version == TEST_0002.version
 
 
 def test_database_newer_than_code_is_refused(driver, populated):
@@ -161,7 +162,30 @@ def test_init_leaves_a_fresh_database_at_the_code_version(
     driver, fresh_slug, with_0002
 ):
     name = create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+    assert read_meta(driver, name).schema_version == TEST_0002.version
+
+
+def test_v1_database_upgrades_to_v2_keeping_data(driver, fresh_slug, monkeypatch):
+    real = load_migrations
+    with (
+        monkeypatch.context() as m
+    ):  # only the create step sees a package that ships migration 1
+        m.setattr(
+            queries, "load_migrations", lambda directory=None: real(directory)[:1]
+        )
+        name = create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+    assert read_meta(driver, name).schema_version == 1
+    db = populate(driver, name)
+    before = counts(db)
+    assert sum(before[k] for k in KINDS) == 20 and before["supersession"] == 5
+    assert migrate(driver, name) == [2]
+    assert counts(db) == before
     assert read_meta(driver, name).schema_version == 2
+    rows = db.read(
+        "match $n isa note, has note_id $i; let $r in is_recallable($n); $r is $n; select $i;"
+    )
+    # project_fact and learned_workflow are the odd ids; the superseded n6 and n8 were candidates already
+    assert {r["i"] for r in rows} == {f"n{i}" for i in range(1, 20, 2)}
 
 
 def test_cli_migrate(settings, project_slug, fresh_slug, capsys):

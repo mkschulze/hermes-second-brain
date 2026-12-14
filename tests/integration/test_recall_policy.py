@@ -5,9 +5,11 @@ The #8063 shape (docs/driver-facts.md F16) must never appear here.
 """
 
 import datetime as dtm
+import time
 
 import pytest
 from conftest import TEST_EMBEDDING
+from typedb.driver import TransactionType
 
 from typedb_brain.adapters.typedb.connection import read_meta
 from typedb_brain.adapters.typedb.queries import SCHEMA_VERSION
@@ -135,3 +137,91 @@ def test_policy_truth_table(repo, db, secret_filter, case):
     assert mirror(kinds, reviews, retracted, supersessions) == expected
     seed(repo, secret_filter, kinds, reviews, retracted, supersessions)
     assert ids_of(db.read(RECALLABLE)) == expected
+
+
+# --- scale parity (F13, typedb#8061 and the #8062/#8065 duplicate family) ---
+
+T0 = "2026-01-01T00:00:00"
+INSERT_NOTE = (
+    'given $i: string, $v: vector(8,"float32"); '
+    "insert $n isa {kind}, has note_id == $i, has content 'c', has content_hash 'h', "
+    f"has valid_from {T0}, has recorded_at {T0}, has origin 'user', has embedding == $v;"
+)
+SUPERSEDE = (
+    "given $a: string, $b: string; "
+    "match $x isa note, has note_id == $a; $y isa note, has note_id == $b; "
+    f"insert $s isa supersession (newer: $x, older: $y), has recorded_at {T0}, has origin 'user';"
+)
+REVIEW = (
+    "given $a: string, $d: string; match $x isa note, has note_id == $a; "
+    f"insert review (note: $x), has decision == $d, has decided_at {T0}, has decided_by 'u';"
+)
+RETRACT = (
+    "given $a: string; match $x isa note, has note_id == $a; "
+    f"insert retraction (note: $x), has retracted_at {T0}, has retracted_by 'u';"
+)
+# newer note m{i}: (kind, review) cycles; the last variant satisfies both `or` branches of is_approved
+NEWER = [
+    (PF, None),
+    (LW, None),
+    (UP, None),
+    (AR, "accepted"),
+    (PF, "rejected"),
+    (PF, "accepted"),
+]
+
+
+def scale_spec(links):
+    kinds, reviews, retracted, supersessions = {}, {}, set(), []
+    for i in range(links):
+        old, new = f"o{i}", f"m{i}"
+        kinds[old] = PF
+        if (
+            i % 5 == 0
+        ):  # a note has one review, so rejected wins over the accepted-every-3rd
+            reviews[old] = "rejected"
+        elif i % 3 == 0:
+            reviews[old] = "accepted"  # project_fact + accepted review: two branches
+        if i % 7 == 0:
+            retracted.add(old)
+        kinds[new], decision = NEWER[i % len(NEWER)]
+        if decision:
+            reviews[new] = decision
+        supersessions.append((new, old))
+    return kinds, reviews, retracted, supersessions
+
+
+def seed_scale(db, kinds, reviews, retracted, supersessions):
+    vec = [1.0] + [0.0] * (TEST_EMBEDDING.dim - 1)
+    with db.driver.transaction(db.name, TransactionType.WRITE) as tx:
+        for kind in {*kinds.values()}:
+            rows = [{"i": n, "v": vec} for n, k in kinds.items() if k == kind]
+            tx.query(INSERT_NOTE.format(kind=kind), given_rows=rows).resolve()
+        tx.commit()
+    db.write(SUPERSEDE, [{"a": a, "b": b} for a, b in supersessions])
+    db.write(REVIEW, [{"a": n, "d": d} for n, d in reviews.items()])
+    db.write(RETRACT, [{"a": n} for n in sorted(retracted)])
+
+
+@pytest.mark.parametrize("links", [64, 100, 200, 300])
+def test_policy_parity_after_stats_wait(db, links):
+    """Raw answer rows (no distinct, no set before the check) equal the mirror: no duplicate, none missing."""
+    spec = scale_spec(links)
+    want = mirror(*spec)
+    assert any(n.startswith("o") for n in want) and any(n.startswith("m") for n in want)
+    seed_scale(db, *spec)
+    problems, slowest = [], 0.0
+    for wait in ("after_commit", "after_1.5s"):
+        if wait == "after_1.5s":
+            time.sleep(1.5)
+        start = time.perf_counter()
+        ids = [r["i"] for r in db.read(RECALLABLE)]
+        slowest = max(slowest, time.perf_counter() - start)
+        got = set(ids)
+        if len(ids) != len(got) or got != want:
+            problems.append(
+                f"{wait}: {len(ids)} rows ({len(got)} distinct), "
+                f"missing {sorted(want - got)[:5]}, extra {sorted(got - want)[:5]}"
+            )
+    print(f"links={links} slowest read {slowest * 1000:.0f} ms")
+    assert problems == []
