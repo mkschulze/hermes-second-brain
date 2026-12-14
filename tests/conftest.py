@@ -1,5 +1,6 @@
 """Shared fixtures: settings, driver, scratch database. Integration tests error, never skip."""
 
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -12,6 +13,30 @@ from typedb_brain.infra.settings import Settings, SettingsError, connect
 TEST_DB_PREFIX = "test_"
 _ROOT = Path(__file__).resolve().parents[1]
 _START_HINT = "start the server with scripts/brain-up and run: uv run --env-file .env pytest -m integration"
+
+
+def _env_file() -> Path:
+    """The repo-root env file; a git worktree (parallel executors) has none, so use the main checkout's."""
+    local = _ROOT / ".env"
+    if local.exists():
+        return local
+    out = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(_ROOT),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    common = (
+        Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
+    )
+    return common.parent / ".env" if common and common.name == ".git" else local
 
 
 def pytest_addoption(parser):
@@ -61,7 +86,7 @@ class Scratch:
 def settings(request) -> Settings:
     try:
         if request.config.getoption("--load-brain-env"):
-            return Settings.from_env(read_env_file(_ROOT / ".env"))
+            return Settings.from_env(read_env_file(_env_file()))
         return Settings.from_env()
     except SettingsError as e:
         pytest.fail(f"{e}; {_START_HINT}", pytrace=False)
