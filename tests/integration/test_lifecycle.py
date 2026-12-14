@@ -105,7 +105,6 @@ def test_schema_version_mismatch_in_both_directions(driver, project_slug):
         ("dim", 9),
         ("doc_prefix", "x: "),
         ("query_prefix", "y: "),
-        ("attribute", "embedding_v2"),
     ],
 )
 def test_embedding_mismatch_names_the_field(driver, project_slug, field, value):
@@ -113,6 +112,15 @@ def test_embedding_mismatch_names_the_field(driver, project_slug, field, value):
     with pytest.raises(EmbeddingMismatch) as e:
         open_project(driver, TEST_NAMING, project_slug, embedding=other)
     assert f"differs in: {field}" in str(e.value)
+
+
+def test_gate_refuses_an_embedding_attribute_the_schema_does_not_define(db, driver):
+    # WR-02: init can no longer record one; a database that somehow does is refused at the gate
+    db.write(
+        "match $m isa brain_meta; update $m has embedding_attribute == 'embedding_v2';"
+    )
+    with pytest.raises(SchemaMismatch, match="cannot use"):
+        read_meta(driver, db.name)
 
 
 def test_read_meta_returns_the_init_config(driver, project_slug):
