@@ -23,6 +23,9 @@ REDACTED = "[REDACTED]"
 # Hermes' redact_for_egress returns exactly this when its redactor raised (fail closed).
 EGRESS_UNAVAILABLE = "[redaction-unavailable]"
 
+# Input beyond this is refused (fail closed): the matchers are bounded per start, not per text.
+MAX_TEXT_CHARS = 1 << 20
+
 _CLEAN_TOKEN = object()
 
 
@@ -67,11 +70,16 @@ class _Family(NamedTuple):
     squash: (
         re.Pattern[str] | None
     )  # boundary-less twin for the split-key pass, prefix-shaped only
+    rescan: bool = (
+        False  # keyword families: look for a nested keyword inside the matched value
+    )
 
 
-def _family(name: str, pattern: str, *, body_rule: bool, squash: bool) -> _Family:
+def _family(
+    name: str, pattern: str, *, body_rule: bool, squash: bool, rescan: bool = False
+) -> _Family:
     twin = re.compile(pattern.replace(r"\b", "")) if squash else None
-    return _Family(name, re.compile(pattern), body_rule, twin)
+    return _Family(name, re.compile(pattern), body_rule, twin, rescan)
 
 
 _END = r"(?<![.,;:!?)])"  # a value never ends in sentence punctuation
@@ -87,8 +95,8 @@ def _value(*, letter: bool) -> str:
     """A value of 8+ characters; a quoted one runs to its own closing quote (finding 6)."""
 
     def alt(cls: str, pre: str = "", post: str = "") -> str:
-        look = rf"(?={cls}*[A-Za-z])" if letter else ""
-        return rf"{pre}{look}{cls}{{8,}}{post}"
+        look = rf"(?={cls}{{0,512}}[A-Za-z])" if letter else ""
+        return rf"{pre}{look}{cls}{{8,512}}{post}"
 
     # escape-aware: a backslash-escaped delimiter does not end the value
     quoted = [alt(r'(?:\\.|[^"\\\n])', '"', '"'), alt(r"(?:\\.|[^'\\\n])", "'", "'")]
@@ -98,37 +106,38 @@ def _value(*, letter: bool) -> str:
 def _keyword_family(name: str, keywords: str, *, letter: bool) -> _Family:
     return _family(
         name,
-        rf"(?i)\b[A-Z0-9_]*(?:{keywords})[A-Z0-9_]*{_SEP}{_value(letter=letter)}",
+        rf"(?i)\b[A-Z0-9_]{{0,128}}(?:{keywords})[A-Z0-9_]{{0,128}}{_SEP}{_value(letter=letter)}",
         body_rule=True,
         squash=False,
+        rescan=True,
     )
 
 
 _FAMILIES = (
     _family(
         "anthropic",
-        r"sk-ant-(?P<body>[A-Za-z0-9_-]{20,})",
+        r"sk-ant-(?P<body>[A-Za-z0-9_-]{20,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "openai-prefixed",
-        r"sk-(?:proj|svcacct|admin)-(?P<body>[A-Za-z0-9_-]{20,})",
+        r"sk-(?:proj|svcacct|admin)-(?P<body>[A-Za-z0-9_-]{20,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "openai-legacy",
-        r"\bsk-(?P<body>[A-Za-z0-9]{32,})",
+        r"\bsk-(?P<body>[A-Za-z0-9]{32,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
-        "voyage", r"\bpa-(?P<body>[A-Za-z0-9_-]{30,})", body_rule=True, squash=True
+        "voyage", r"\bpa-(?P<body>[A-Za-z0-9_-]{30,512})", body_rule=True, squash=True
     ),
     _family(
         "atlas",
-        r"\bal-(?:[a-z]{2}-)?(?P<body>[A-Za-z0-9_-]{30,})",
+        r"\bal-(?:[a-z]{2}-)?(?P<body>[A-Za-z0-9_-]{30,512})",
         body_rule=True,
         squash=True,
     ),
@@ -146,63 +155,65 @@ _FAMILIES = (
     ),
     _family(
         "github",
-        r"gh[pousr]_(?P<body>[A-Za-z0-9]{30,})",
+        r"gh[pousr]_(?P<body>[A-Za-z0-9]{30,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "github-pat",
-        r"github_pat_(?P<body>[A-Za-z0-9_]{40,})",
+        r"github_pat_(?P<body>[A-Za-z0-9_]{40,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "slack",
-        r"xox[abprs]-(?P<body>[A-Za-z0-9-]{10,})",
+        r"xox[abprs]-(?P<body>[A-Za-z0-9-]{10,512})",
         body_rule=True,
         squash=True,
     ),
-    _family("google", r"AIza(?P<body>[A-Za-z0-9_-]{30,})", body_rule=True, squash=True),
+    _family(
+        "google", r"AIza(?P<body>[A-Za-z0-9_-]{30,512})", body_rule=True, squash=True
+    ),
     _family(
         "stripe",
-        r"\b(?:sk|rk)_(?:live|test)_(?P<body>[A-Za-z0-9]{16,})",
+        r"\b(?:sk|rk)_(?:live|test)_(?P<body>[A-Za-z0-9]{16,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "huggingface",
-        r"\bhf_(?P<body>[A-Za-z0-9]{30,})",
+        r"\bhf_(?P<body>[A-Za-z0-9]{30,512})",
         body_rule=True,
         squash=True,
     ),
-    _family("npm", r"\bnpm_(?P<body>[A-Za-z0-9]{30,})", body_rule=True, squash=True),
+    _family("npm", r"\bnpm_(?P<body>[A-Za-z0-9]{30,512})", body_rule=True, squash=True),
     _family(
         "gitlab",
-        r"\bglpat-(?P<body>[A-Za-z0-9_-]{20,})",
+        r"\bglpat-(?P<body>[A-Za-z0-9_-]{20,512})",
         body_rule=True,
         squash=True,
     ),
     _family(
         "jwt",
-        r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}",
+        r"eyJ[A-Za-z0-9_-]{10,4096}+\.eyJ[A-Za-z0-9_-]{10,4096}+\.[A-Za-z0-9_-]{5,4096}+",
         body_rule=False,
         squash=False,
     ),
     _family(
         "pem",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
+        r"-----BEGIN [A-Z ]{0,64}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,64}PRIVATE KEY(?: BLOCK)?-----|\Z)",
         body_rule=False,
         squash=False,
     ),
     _family(
         "uri-credentials",
-        r"://[^/\s:@]*:\S{3,}@",
+        r"://[^/\s:@]{0,256}:\S{3,512}@",
         body_rule=False,
         squash=False,
     ),
     _family(
         "bearer",
-        r"(?i)\b(?:bearer|token)\s+(?P<body>[A-Za-z0-9._~+/=-]{24,})",
+        r"(?i)\b(?:bearer|token)\s+(?P<body>[A-Za-z0-9._~+/=-]{24,512})",
         body_rule=True,
         squash=False,
     ),
@@ -233,11 +244,11 @@ def _direct_spans(text: str) -> list[Span]:
     spans = []
     for fam in _FAMILIES:
         pos = 0
-        # overlapping scan: resume one character after every match start, accepted or rejected, so a
-        # keyword swallowed as the value of an outer keyword ("credentials:" then "password: X") is
-        # still matched on its own
         while m := fam.regex.search(text, pos):
-            pos = m.start() + 1
+            # keyword families resume inside the matched value, so a keyword swallowed as the value
+            # of an outer keyword ("credentials:" then "password: X") is still matched on its own;
+            # every other family resumes after its match (rescanning those is quadratic)
+            pos = m.start("body") if fam.rescan else m.end()
             body = m.groupdict().get("body")
             if (
                 fam.body_rule
@@ -265,6 +276,8 @@ def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
     (shortcut: a prefix-lookalike inside a key body is judged too; it can only widen a mask).
     """
     spans = []
+    # offsets in sq where a separator run was dropped, sorted; found once, bisected per match
+    breaks = [k for k in range(1, len(idx)) if idx[k] != idx[k - 1] + 1]
     for fam in _SQUASHABLE:
         assert fam.squash is not None
         pos = 0
@@ -272,7 +285,8 @@ def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
             s, e = m.span()
             pos = s + 1
             body_start = m.start("body") if fam.body_rule else e
-            starts = [s] + [k + 1 for k in range(s, e - 1) if idx[k + 1] != idx[k] + 1]
+            lo = bisect.bisect_right(breaks, s)  # only the first three breaks matter
+            starts = [s] + [b for b in breaks[lo : lo + 3] if b < e]
             end = e
             for i in range(1, len(starts)):
                 seg = sq[starts[i] : starts[i + 1] if i + 1 < len(starts) else e]
@@ -282,7 +296,7 @@ def _squashed_spans(sq: str, idx: list[int]) -> list[Span]:
             if end - s < 20:
                 continue
             if fam.body_rule and (
-                body_start >= end or not _NOT_PLAIN.search(sq[body_start:end])
+                body_start >= end or not _NOT_PLAIN.search(sq, body_start, end)
             ):
                 continue
             spans.append((idx[s], idx[end - 1] + 1))
@@ -399,16 +413,20 @@ class SecretFilter:
     def clean(self, text: str) -> CleanText:
         try:
             # NUL is stripped before matching so a NUL-split key re-forms and is caught.
-            local = redact(bindable_text(text), tuple(self._exact_values()))
+            text = bindable_text(text)
+            if len(text) > MAX_TEXT_CHARS:
+                raise FilterRefused
+            local = redact(text, tuple(self._exact_values()))
             return self._finish(local)
         except Exception:  # noqa: BLE001 - fail closed: every failure is a refusal
             raise FilterRefused from None
 
     def clean_window(self, parts: Sequence[str]) -> list[CleanText]:
         try:
-            local = redact_window(
-                [bindable_text(p) for p in parts], tuple(self._exact_values())
-            )
+            clean_parts = [bindable_text(p) for p in parts]
+            if sum(map(len, clean_parts)) > MAX_TEXT_CHARS:
+                raise FilterRefused
+            local = redact_window(clean_parts, tuple(self._exact_values()))
             return [self._finish(p) for p in local]
         except Exception:  # noqa: BLE001 - fail closed: every failure is a refusal
             raise FilterRefused from None

@@ -1,6 +1,7 @@
 """Contract of the secret filter: one choke point, local layer first, fail closed (SAFE-01)."""
 
 import re
+import time
 
 import pytest
 from secret_corpus import (
@@ -17,6 +18,7 @@ from secret_corpus import (
 
 from typedb_brain.core.secrets import (
     EGRESS_UNAVAILABLE,
+    MAX_TEXT_CHARS,
     REDACTED,
     CleanText,
     FilterRefused,
@@ -194,3 +196,42 @@ def test_exact_value_that_is_short_once_separators_are_stripped_still_matches_li
     parts = ["x ab1+c", "d2+e y"]  # the literal value only exists in the glued parts
     out = f.clean_window(parts)
     assert not any("ab1" in p or "d2+e" in p for p in out)
+
+
+# Pathological inputs: every one is 100k-200k characters and must clean in well under two seconds.
+_PATHOLOGICAL = {
+    "sk-": "sk-" * 67_000,
+    "sk-ant-": "sk-ant-" * 30_000,
+    "sk-ant-split": "sk-ant-a1 " * 20_000,
+    "pa-": "pa-1" * 50_000,
+    "eyJ": "eyJ" * 67_000,
+    "eyJ-dots": "eyJaaaaaaaaaaaa." * 12_000,
+    "token=": "token=" * 34_000,
+    "token-run": "token" * 40_000,
+    "password-words": "password: " * 20_000,
+    "letters": "ab" * 100_000,
+    "spaced": "a " * 100_000,
+    "bearer": "bearer " + "a" * 200_000,
+    "uri": "://a:" * 40_000,
+    "pem-headers": "-----BEGIN PRIVATE KEY-----\n" * 10_000,
+    "pem-open": "-----BEGIN " * 20_000,
+    "quotes": '"' * 200_000,
+}
+
+
+@pytest.mark.parametrize("name", list(_PATHOLOGICAL))
+def test_pathological_input_is_cleaned_in_bounded_time(name):
+    text = _PATHOLOGICAL[name]
+    start = time.perf_counter()
+    make().clean(text)
+    make().clean_window([text[: len(text) // 2], text[len(text) // 2 :]])
+    assert time.perf_counter() - start < 2.0
+
+
+def test_over_limit_input_is_refused():
+    f = make()
+    with pytest.raises(FilterRefused):
+        f.clean("a" * (MAX_TEXT_CHARS + 1))
+    with pytest.raises(FilterRefused):
+        f.clean_window(["a" * MAX_TEXT_CHARS, "b"])
+    assert f.clean("a" * MAX_TEXT_CHARS) == "a" * MAX_TEXT_CHARS
