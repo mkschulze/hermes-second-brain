@@ -81,7 +81,16 @@ def create_project_db(
                 "it may belong to a concurrent init; check it and delete it only if it is empty"
             ) from None
         try:
+            # re-check: releasing our lock let a waiting concurrent init commit into this database
+            with driver.transaction(name, TransactionType.READ) as rtx:
+                if _has_brain_meta(rtx):
+                    raise InitFailed(
+                        f"brain init of {name} failed ({code}); a concurrent init completed it, "
+                        "so it was left in place"
+                    ) from None
             driver.databases.get(name).delete()
+        except InitFailed:
+            raise
         except Exception as cleanup:  # noqa: BLE001 - reported by name below
             raise InitFailed(
                 f"brain init of {name} failed ({code}) and removing it failed "

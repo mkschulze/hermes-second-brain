@@ -17,14 +17,6 @@ class SettingsError(ValueError):
     pass
 
 
-def _host(address: str) -> str:
-    if address.startswith("["):  # [::1]:1760
-        return address[1:].partition("]")[0]
-    if address.count(":") > 1:  # bare IPv6
-        return address
-    return address.partition(":")[0]
-
-
 @dataclass(frozen=True)
 class Settings:
     address: str
@@ -36,7 +28,8 @@ class Settings:
         m = _LOOPBACK_ADDRESS.fullmatch(self.address)
         if not m or (m.group(1) and not 0 < int(m.group(1)) < 65536):
             raise SettingsError(
-                f"TypeDB address host {_host(self.address)!r} is not loopback; "
+                # never echo the address: a malformed one can carry user:password@
+                "TypeDB address is not loopback (127.0.0.1, localhost or [::1], optional port); "
                 "TLS is disabled, so credentials would travel in plaintext"
             )
 

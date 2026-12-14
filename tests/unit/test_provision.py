@@ -195,3 +195,9 @@ def test_read_env_file_rejects_duplicate_keys(tmp_path):
     with pytest.raises(ProvisionError, match="line 3: duplicate key A") as exc:
         read_env_file(path)
     assert "first" not in str(exc.value) and "second" not in str(exc.value)
+
+
+def test_loopback_error_never_echoes_the_address():
+    with pytest.raises(SettingsError) as exc:
+        Settings("user:Secr3tPw@10.0.0.5:1760", "brain", "p" * 40)
+    assert "Secr3tPw" not in str(exc.value) and "10.0.0.5" not in str(exc.value)
