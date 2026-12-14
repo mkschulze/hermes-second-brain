@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 2
-current_phase_name: Safety Kernel & Schema v1
-status: executing
-stopped_at: Phase 1 complete, ready to plan Phase 02
-last_updated: "2026-12-14T08:02:09.808Z"
+current_phase: 03
+current_phase_name: Recall Engine & Dev Baseline
+status: planning
+stopped_at: Phase 2 complete, ready to plan Phase 03
+last_updated: "2026-12-14T11:44:32.706Z"
 last_activity: 2026-12-14
-last_activity_desc: Phase 2 execution started
-state_head: 53360b022567c36f573855f6e55f2a7694356599
+last_activity_desc: Phase 2 complete, transitioned to Phase 03
+state_head: c939bd93c98182f5991676332abb9fb1d2302251
 progress:
   total_phases: 6
-  completed_phases: 1
+  completed_phases: 2
   total_plans: 10
-  completed_plans: 4
-  percent: 17
+  completed_plans: 10
+  percent: 33
 ---
 
 # Project State
@@ -29,17 +29,17 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 
 ## Current Position
 
-Phase: 2 (Safety Kernel & Schema v1) — EXECUTING
-Plan: 1 of 6
-Status: Executing Phase 2
-Last activity: 2026-12-14 — Phase 2 execution started
+Phase: 03 — Recall Engine & Dev Baseline
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-14 — Phase 2 complete, transitioned to Phase 03
 
-Progress: [██░░░░░░░░] 17%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 4
+- Total plans completed: 10
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -48,6 +48,7 @@ Progress: [██░░░░░░░░] 17%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 1 | 4 | - | - |
+| 2 | 6 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -86,6 +87,9 @@ None yet.
 
 ### Blockers/Concerns
 
+- [Phase 3/5]: Embedder input (Phase 3) and extractor input (Phase 5) must go through `ensure_clean`/`SecretFilter` (02-VERIFICATION flag).
+- [Phase 4]: `sync_turn` must pass a rolling tail to `clean_window` so keys split across turns are caught; prefetch read-path driver errors need the code-only wrapper like `run_write` (02-SECURITY follow-ups).
+- [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
 - [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
 - [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
@@ -101,5 +105,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-14
-Stopped at: Phase 1 complete, ready to plan Phase 02
+Stopped at: Phase 2 complete, ready to plan Phase 03
 Resume file: None

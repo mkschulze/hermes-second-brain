@@ -19,7 +19,7 @@ The build follows the research order and its hard dependencies. First, the brain
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: TypeDB Infrastructure & Driver Facts** - Own pinned TypeDB container; driver/server behaviour locked by an integration suite (completed 2026-12-14)
-- [ ] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore
+- [x] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore (completed 2026-12-14)
 - [ ] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target
 - [ ] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks
 - [ ] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools
@@ -55,7 +55,7 @@ Plans:
   3. The injection tests pass. Text containing quotes, backslashes, NUL and TypeQL payloads is stored and read back byte-exact through bound parameters. A database name, type label or link kind that is not on the allow-list is rejected before any query is sent.
   4. Stored knowledge keeps its history. Notes carry UTC `valid_from` and `recorded_at`. A supersession leaves the older note intact, and only `last_used_at` can change. `external_ref` IDs are stored but never dereferenced. `brain_meta` records the embedding model id, dimension and prefix config, and opening a database with a mismatched embedding config or `schema_version` is refused.
   5. User can export a project database (native and JSONL) and restore it on a fresh server with identical counts. The RC-bump runbook requires an export before any version change.
-**Plans**: 6/6 plans executed
+**Plans**: 6/6 plans complete
 
 Plans:
 **Wave 1**
@@ -133,7 +133,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
-| 2. Safety Kernel & Schema v1 | 6/6 | In Progress | - |
+| 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 0/TBD | Not started | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |

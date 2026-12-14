@@ -14,6 +14,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 
 - ✓ Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP, digest-pinned, named volume) and own non-admin TypeDB user; admin password rotated — Phase 1
 - ✓ Driver facts the schema and recall rely on are proven by tests (`docs/driver-facts.md`, F1-F24) — Phase 1
+- ✓ Safety kernel: secret filter (one `CleanText` choke point, fail closed), bound values, allow-listed identifiers; one database per project via `brain init`; schema v1 with versioned migrations; bitemporal history; export/restore (native + JSONL) with RC-bump runbook — Phase 2
 
 ### Active
 
@@ -118,6 +119,9 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | `not {}` exclusion stays in TypeQL for the five tested shapes | Correct at 64-300 links; #8061 canary strict-xfail | ✓ Phase 1; any new shape needs its own regression test, Python set logic is the fallback |
 | Writer retries STC2 only | CNT9 key violations are not retryable | ✓ Phase 1 (F18-F20) |
 | Phase commits go to `main` | Solo repo, no remote; user decision 2026-12-14 | ✓ `git.allow_default_branch_commits=true` |
+| Secret filter: tighter matching for ambiguous text, explicit `password=`/`secret:` values (8+ chars) always masked; credentials only (no PII) | D-04 + amendment (user, 2026-12-14) | ✓ Phase 2 |
+| Secret-filter findings triaged: realistic leaks fixed, contrived variants logged as known limits | 7 rounds of automated review findings | ✓ Policy from 2026-12-14 |
+| Parallel waves in git worktrees (`worktree.baseRef: head`) | Repo has no origin | ✓ Phase 2 |
 
 ## Evolution
 
@@ -137,4 +141,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-14 after Phase 1*
+*Last updated: 2026-12-14 after Phase 2*

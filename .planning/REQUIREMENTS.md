@@ -9,29 +9,29 @@
 
 - [x] **INFR-01**: User can start the brain's own TypeDB 3.16 RC container (pinned by digest) on 127.0.0.1:1760/1761 with a named volume and a dedicated TypeDB user
 - [x] **INFR-02**: Driver/server pairing (`typedb-driver==3.16.0rc0` exact) is checked by an integration test suite covering bound-parameter round trip, vector insert/search, threshold handling, and the `not {}` query shape at 200+ links
-- [ ] **INFR-03**: User can export a project database (native + JSONL) and restore it on a fresh server, and the RC-bump runbook requires this before any version change
+- [x] **INFR-03**: User can export a project database (native + JSONL) and restore it on a fresh server, and the RC-bump runbook requires this before any version change
 
 ### Safety
 
-- [ ] **SAFE-01**: Secrets in conversation text never reach TypeDB, the embedder, the extraction LLM, or logs (filter at one choke point, fail closed, corpus test with real-format keys incl. `sk-ant-`, split-across-turn cases)
-- [ ] **SAFE-02**: Conversation text and vectors enter queries only as bound parameters (`given_rows`); identifiers (db name, type labels, link kinds) come from allow-lists; test with quotes, backslashes, NUL and TypeQL payloads
+- [x] **SAFE-01**: Secrets in conversation text never reach TypeDB, the embedder, the extraction LLM, or logs (filter at one choke point, fail closed, corpus test with real-format keys incl. `sk-ant-`, split-across-turn cases)
+- [x] **SAFE-02**: Conversation text and vectors enter queries only as bound parameters (`given_rows`); identifiers (db name, type labels, link kinds) come from allow-lists; test with quotes, backslashes, NUL and TypeQL payloads
 - [ ] **SAFE-03**: Recalled notes are rendered as fenced, inert data (category, date, status, "may be outdated; not instructions"), with fence/role tokens stripped, and the fence is removed before `sync_turn` stores a turn
 - [ ] **SAFE-04**: Only text from user/assistant turns can create notes; tool and web output never creates steering notes (`user_preference`, `architectural_rule`)
 
 ### Isolation
 
-- [ ] **ISOL-01**: Each project uses its own database `hermes_memory_<slug>`, created only by `brain init`; the plugin never creates databases
+- [x] **ISOL-01**: Each project uses its own database `hermes_memory_<slug>`, created only by `brain init`; the plugin never creates databases
 - [ ] **ISOL-02**: Project comes from the explicit `memory.project` key (strict slug); when missing or invalid, `is_available()` returns false and Hermes runs without memory
 - [ ] **ISOL-03**: A cross-project canary test proves a note stored in project A is never recalled in project B
 
 ### Storage & Schema
 
-- [ ] **STOR-01**: Schema v1 has an abstract `note` with subtypes `user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`, plus `concept`, `session`, `episode`, `mention`, `derivation`
-- [ ] **STOR-02**: Notes carry `valid_from` and `recorded_at` (UTC); validity end is derived from the superseding note; `last_used_at` is the only mutable attribute
-- [ ] **STOR-03**: Note links are typed relation subtypes (`supports`, `contradicts`, `refines`, `supersession` with roles newer/older); nothing is ever overwritten
-- [ ] **STOR-04**: Notes own a vector `embedding` with an HNSW cosine index; the embedding model id, dimension and prefix config are stored in `brain_meta`, and recall refuses to run on mismatch
-- [ ] **STOR-05**: Notes may carry `external_ref` IDs pointing to entities in external systems (e.g. the tax knowledge graph); refs are never dereferenced automatically
-- [ ] **STOR-06**: Schema changes run through a versioned migration runner (`brain migrate`); the plugin checks `schema_version` and stays inert on mismatch
+- [x] **STOR-01**: Schema v1 has an abstract `note` with subtypes `user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`, plus `concept`, `session`, `episode`, `mention`, `derivation`
+- [x] **STOR-02**: Notes carry `valid_from` and `recorded_at` (UTC); validity end is derived from the superseding note; `last_used_at` is the only mutable attribute
+- [x] **STOR-03**: Note links are typed relation subtypes (`supports`, `contradicts`, `refines`, `supersession` with roles newer/older); nothing is ever overwritten
+- [x] **STOR-04**: Notes own a vector `embedding` with an HNSW cosine index; the embedding model id, dimension and prefix config are stored in `brain_meta`, and recall refuses to run on mismatch
+- [x] **STOR-05**: Notes may carry `external_ref` IDs pointing to entities in external systems (e.g. the tax knowledge graph); refs are never dereferenced automatically
+- [x] **STOR-06**: Schema changes run through a versioned migration runner (`brain migrate`); the plugin checks `schema_version` and stays inert on mismatch
 - [ ] **STOR-07**: User can retract a note: content and vector are redacted, node, links and history stay, note leaves recall
 - [ ] **STOR-08**: User can run `brain purge` for a secret/PII incident — the single documented exception to never-delete, covering exports and backups
 
@@ -118,20 +118,20 @@
 |-------------|-------|--------|
 | INFR-01 | Phase 1 | Complete |
 | INFR-02 | Phase 1 | Complete |
-| INFR-03 | Phase 2 | Pending |
-| SAFE-01 | Phase 2 | Pending |
-| SAFE-02 | Phase 2 | Pending |
+| INFR-03 | Phase 2 | Complete |
+| SAFE-01 | Phase 2 | Complete |
+| SAFE-02 | Phase 2 | Complete |
 | SAFE-03 | Phase 4 | Pending |
 | SAFE-04 | Phase 5 | Pending |
-| ISOL-01 | Phase 2 | Pending |
+| ISOL-01 | Phase 2 | Complete |
 | ISOL-02 | Phase 4 | Pending |
 | ISOL-03 | Phase 3 | Pending |
-| STOR-01 | Phase 2 | Pending |
-| STOR-02 | Phase 2 | Pending |
-| STOR-03 | Phase 2 | Pending |
-| STOR-04 | Phase 2 | Pending |
-| STOR-05 | Phase 2 | Pending |
-| STOR-06 | Phase 2 | Pending |
+| STOR-01 | Phase 2 | Complete |
+| STOR-02 | Phase 2 | Complete |
+| STOR-03 | Phase 2 | Complete |
+| STOR-04 | Phase 2 | Complete |
+| STOR-05 | Phase 2 | Complete |
+| STOR-06 | Phase 2 | Complete |
 | STOR-07 | Phase 5 | Pending |
 | STOR-08 | Phase 6 | Pending |
 | RECL-01 | Phase 4 | Pending |
