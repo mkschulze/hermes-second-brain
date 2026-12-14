@@ -16,6 +16,7 @@ from typedb.driver import TransactionType
 
 from integration.test_recall_policy import mirror
 from typedb_brain import cli
+from typedb_brain.adapters.typedb import recall_read
 from typedb_brain.adapters.typedb.connection import open_project
 from typedb_brain.adapters.typedb.lifecycle import create_project_db
 from typedb_brain.adapters.typedb.recall_read import RecallReader
@@ -361,3 +362,50 @@ def test_recall_shapes_after_stats_wait(shape_db, driver, project_slug):
             ids = [i for i, _ in rows]
             assert len(ids) == len(set(ids)), wait
             assert set(ids) == RECALLABLE, wait
+
+
+def test_exclusion_reasons_after_stats_wait(shape_db, driver, project_slug):
+    # a retracted note that is also superseded, and an accepted preference (not excluded)
+    rows = [{"i": "rs0", "v": [1.0] * 8}]
+    shape_db.write(INSERT_PLAIN.format(kind="project_fact"), rows)
+    shape_db.write(SUPERSEDE, [{"a": "new1", "b": "rs0"}])
+    shape_db.write(RETRACT, [{"a": "rs0"}])
+    shape_db.write(REVIEW, [{"a": "cand1", "d": "accepted"}])
+    reader = _reader(driver, project_slug)
+    want = {
+        "ret0": ("retracted", None),
+        "rej0": ("rejected", None),
+        "old0": ("superseded", "new0"),
+        "cand0": ("candidate", None),
+        "rs0": ("retracted", None),  # precedence: retracted before superseded
+    }
+    for wait in _waits():
+        with reader.snapshot() as snap:
+            got = snap.exclusion_reasons(
+                ["ret0", "rej0", "old0", "cand0", "rs0", "cand1", "p0", "nope"]
+            )
+            assert got == want, wait
+            assert snap.exclusion_reasons([]) == {}
+
+
+def test_trace_explains_a_filtered_candidate(
+    repo, secret_filter, project_slug, settings, capsys, monkeypatch
+):
+    _add(repo, secret_filter, "pref", "user_preference", QUERY)
+    calls = []
+    original = recall_read._Snapshot.exclusion_reasons
+    monkeypatch.setattr(
+        recall_read._Snapshot,
+        "exclusion_reasons",
+        lambda self, ids: calls.append(list(ids)) or original(self, ids),
+    )
+
+    plain = _recall(project_slug, settings, capsys, QUERY)
+    assert "trace" not in plain and plain["notes"] == []
+    assert calls == [], "exclusion_reasons must not run without --trace (D-17)"
+
+    traced = _recall(project_slug, settings, capsys, QUERY, "--trace")
+    cand = {c["note_id"]: c for c in traced["trace"]["candidates"]}
+    assert cand["pref"]["reason"] == "filtered:candidate"
+    assert cand["pref"]["decision"] == "excluded"
+    assert calls == [["pref"]]
