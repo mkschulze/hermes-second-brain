@@ -226,9 +226,22 @@ def test_mention_twice_gives_one_concept_and_one_mention(
     notes("n1")
     name = secret_filter.clean("Umsatzsteuer")
     assert repo.add_mention("n1", name)
-    assert repo.add_mention("n1", name)
+    assert not repo.add_mention("n1", name)  # IN-06: written, not merely present
     assert count(db, "match $c isa concept; select $c;") == 1
     assert count(db, "match $m isa mention; select $m;") == 1
+
+
+def test_concept_replay_returns_false(repo, db, notes, secret_filter):
+    notes("n1")
+    notes("n2")
+    name = secret_filter.clean("Vorsteuer")
+    assert repo.add_concept(name)
+    assert not repo.add_concept(name)
+    assert repo.add_mention("n1", name)  # the concept exists, the mention is new
+    assert repo.add_mention("n2", name)
+    assert not repo.add_concept(name)
+    assert count(db, "match $c isa concept; select $c;") == 1
+    assert count(db, "match $m isa mention; select $m;") == 2
 
 
 def test_mention_of_a_missing_note_creates_nothing(repo, db, secret_filter):

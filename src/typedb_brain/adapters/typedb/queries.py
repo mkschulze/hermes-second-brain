@@ -110,6 +110,15 @@ def insert_derivation(
 # put only where identity is the whole pattern (D-09, P2-F4): no clock, no other attribute.
 PUT_CONCEPT = "given $n: string; put $c isa concept, has concept_name == $n;"
 NOTE_EXISTS = "given $i: string; match $n isa note, has note_id == $i; select $n;"
+# put returns a row whether it inserted or matched, so replays are detected with a read first
+CONCEPT_EXISTS = (
+    "given $n: string; match $c isa concept, has concept_name == $n; select $c;"
+)
+MENTION_EXISTS = (
+    "given $i: string, $n: string; "
+    "match $x isa note, has note_id == $i; $c isa concept, has concept_name == $n; "
+    "$m isa mention (note: $x, concept: $c); select $m;"
+)
 PUT_MENTION = (
     "given $i: string, $n: string; "
     "match $x isa note, has note_id == $i; $c isa concept, has concept_name == $n; "

@@ -5,6 +5,8 @@ import functools
 import re
 from pathlib import Path
 
+import pytest
+
 from typedb_brain.core.identifiers import Decision, LinkKind, NoteKind, Origin
 
 _PKG = Path(__file__).resolve().parents[2] / "src" / "typedb_brain"
@@ -53,7 +55,7 @@ _QUERIES = Path("adapters/typedb/queries.py")
 _SCHEMA = _PKG / "adapters/typedb/schema/0001_initial.tql"
 _KEYWORD = re.compile(r"\b(match|insert|put|update|delete|define|redefine|fetch)\b")
 _TYPEQL_SHAPE = re.compile(r"\$[A-Za-z_]|\bisa\b")
-_MUTATION = re.compile(r"\b(update|delete)\b\s+(\$|has\b)")
+_MUTATION = re.compile(r"\b(update|delete)\b\s+(\$|has\b|links\b)")
 _ALLOWED_MUTATIONS = {"TOUCH_LAST_USED", "SET_SCHEMA_VERSION"}
 _NETWORK_MODULES = {"urllib", "http", "socket", "ssl", "httpx", "requests", "aiohttp"}
 _BROAD = {"Exception", "BaseException", "TypeDBDriverException"}
@@ -143,6 +145,27 @@ def test_only_touch_and_schema_version_mutate():
                     offenders.append(f"{rel}:{node.lineno}")
     assert offenders == []
     assert seen == len(_ALLOWED_MUTATIONS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "match $n isa note; delete $n;",
+        "match $n isa note; delete has $a of $n;",
+        "match $r isa mention; delete links (note: $x) of $r;",
+        "match $n isa note; update $n has last_used_at == $t;",
+        "match $n isa note;\n  delete\n    $n;",
+    ],
+)
+def test_mutation_pattern_catches_every_delete_and_update_form(text):
+    assert _MUTATION.search(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["match $n isa note, has deleted_at $d;", "an update is pending"]
+)
+def test_mutation_pattern_ignores_look_alikes(text):
+    assert not _MUTATION.search(text)
 
 
 def _handler_uses(handler):

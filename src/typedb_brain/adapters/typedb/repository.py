@@ -152,12 +152,20 @@ class Repository:
         return _utc(recorded_at if recorded_at is not None else self._clock())
 
     def add_concept(self, name: str) -> bool:
+        """Insert a concept unless it exists; True when written."""
         text = ensure_clean(name)
         row = [{"n": str(text)}]
-        return self._write(lambda q: q(queries.PUT_CONCEPT, row)) > 0
+
+        def work(q):
+            return 0 if q(queries.CONCEPT_EXISTS, row) else q(queries.PUT_CONCEPT, row)
+
+        return self._write(work) > 0
 
     def add_mention(self, note_id: str, concept_name: str) -> bool:
-        """Link a note to a concept, creating the concept; False when the note does not exist."""
+        """Link a note to a concept, creating the concept; True when the mention was written.
+
+        False for a replay and for a note that does not exist.
+        """
         note_id = parse_id(note_id)
         text = ensure_clean(concept_name)
 
@@ -165,7 +173,8 @@ class Repository:
             if not q(queries.NOTE_EXISTS, [{"i": note_id}]):
                 return 0
             q(queries.PUT_CONCEPT, [{"n": str(text)}])
-            return q(queries.PUT_MENTION, [{"i": note_id, "n": str(text)}])
+            row = [{"i": note_id, "n": str(text)}]
+            return 0 if q(queries.MENTION_EXISTS, row) else q(queries.PUT_MENTION, row)
 
         return self._write(work) > 0
 
