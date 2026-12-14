@@ -96,7 +96,20 @@ def test_settings_accepts_loopback_addresses(address):
 
 @pytest.mark.parametrize(
     "address",
-    ["10.0.0.5:1760", "example.com:1760", "0.0.0.0:1760", "127.0.0.1.evil.com"],
+    [
+        "10.0.0.5:1760",
+        "example.com:1760",
+        "0.0.0.0:1760",
+        "127.0.0.1.evil.com",
+        "[::1]evil.com:1760",
+        "[::1]:1760@evil.com",
+        "user@127.0.0.1:1760",
+        "127.0.0.1:1760/x",
+        "127.0.0.1:0",
+        "127.0.0.1:70000",
+        "localhost:17x0",
+        " 127.0.0.1:1760",
+    ],
 )
 def test_settings_rejects_non_loopback_address(address):
     with pytest.raises(SettingsError, match="not loopback"):

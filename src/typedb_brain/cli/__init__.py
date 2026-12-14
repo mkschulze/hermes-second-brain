@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -25,6 +26,11 @@ _ENV_PREFIX = "TYPEDB_BRAIN_"
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="brain", description="Hermes second brain")
+    parser.add_argument(
+        "--env-file",
+        type=Path,
+        help="private env file with TYPEDB_BRAIN_* (default: ./.env; ignored if the environment sets any)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init", help="create the database of a project")
     init.add_argument("slug", type=parse_slug)
@@ -37,11 +43,24 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _settings() -> Settings:
-    """TYPEDB_BRAIN_* from the env file in the cwd (same source as scripts/brain-up); the process environment wins."""
-    env = read_env_file(_ENV_FILE) if _ENV_FILE.exists() else {}
-    env.update({k: v for k, v in os.environ.items() if k.startswith(_ENV_PREFIX)})
-    return Settings.from_env(env)
+def _settings(env_file: Path | None) -> Settings:
+    """All TYPEDB_BRAIN_* from ONE source: the process environment if it sets any, else a private env file.
+
+    Never mixed: an address from one source with credentials from another could send the
+    password to a host the user did not choose.
+    """
+    process = {k: v for k, v in os.environ.items() if k.startswith(_ENV_PREFIX)}
+    if process:
+        return Settings.from_env(process)
+    path = env_file or _ENV_FILE
+    if not path.exists():
+        return Settings.from_env({})  # names the missing variables
+    st = path.stat()
+    if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
+        raise SettingsError(
+            f"{path} must be owned by you with mode 600 (chmod 600 {path})"
+        )
+    return Settings.from_env(read_env_file(path))
 
 
 def _init(driver, args, naming: NamePolicy, embedding: EmbeddingConfig) -> None:
@@ -82,7 +101,7 @@ def main(
             parser.error(str(e))
     driver = None
     try:
-        driver = connect(settings if settings is not None else _settings())
+        driver = connect(settings if settings is not None else _settings(args.env_file))
         if args.command == "init":
             _init(driver, args, naming, embedding)
         else:

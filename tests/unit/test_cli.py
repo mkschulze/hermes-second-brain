@@ -83,20 +83,43 @@ def _capture_connect(monkeypatch):
     return seen
 
 
+def _private_env(path):
+    path.write_text(ENV_FILE)
+    path.chmod(0o600)
+    return path
+
+
 def test_env_file_in_cwd_is_used(clean_env, monkeypatch):
-    (clean_env / ".env").write_text(ENV_FILE)
+    _private_env(clean_env / ".env")
     seen = _capture_connect(monkeypatch)
     assert cli.main(["init", "ok"]) == 1
     assert seen["settings"] == Settings("127.0.0.1:9", "fileuser", "filepw")
 
 
-def test_process_environment_beats_env_file(clean_env, monkeypatch):
-    (clean_env / ".env").write_text(ENV_FILE)
-    monkeypatch.setenv("TYPEDB_BRAIN_USERNAME", "envuser")
+def test_explicit_env_file_is_used(clean_env, monkeypatch):
+    path = _private_env(clean_env / "brain.conf")
     seen = _capture_connect(monkeypatch)
-    cli.main(["init", "ok"])
-    assert seen["settings"].username == "envuser"
-    assert seen["settings"].address == "127.0.0.1:9"
+    cli.main(["--env-file", str(path), "init", "ok"])
+    assert seen["settings"] == Settings("127.0.0.1:9", "fileuser", "filepw")
+
+
+def test_sources_are_never_mixed(clean_env, monkeypatch, no_connect, capsys):
+    # the file names an address; the environment sets only a username: refuse, never combine
+    _private_env(clean_env / ".env")
+    monkeypatch.setenv("TYPEDB_BRAIN_USERNAME", "envuser")
+    assert cli.main(["init", "ok"]) == 1
+    err = capsys.readouterr().err
+    assert "TYPEDB_BRAIN_ADDRESS" in err and "TYPEDB_BRAIN_PASSWORD" in err
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o604])
+def test_env_file_readable_by_others_is_refused(clean_env, no_connect, capsys, mode):
+    path = clean_env / ".env"
+    path.write_text(ENV_FILE)
+    path.chmod(mode)
+    assert cli.main(["init", "ok"]) == 1
+    err = capsys.readouterr().err
+    assert "mode 600" in err and "filepw" not in err
 
 
 def test_foreign_exception_prints_code_only_and_closes_driver(monkeypatch, capsys):

@@ -1,6 +1,7 @@
 """Connection settings and the one place that opens a TypeDB driver."""
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -10,6 +11,8 @@ _VARS = ("TYPEDB_BRAIN_ADDRESS", "TYPEDB_BRAIN_USERNAME", "TYPEDB_BRAIN_PASSWORD
 
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+# the WHOLE address, so nothing after the host (userinfo, "]junk", a second host) slips past
+_LOOPBACK_ADDRESS = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?|::1")
 
 
 class SettingsError(ValueError):
@@ -32,7 +35,8 @@ class Settings:
 
     def __post_init__(self) -> None:
         # every construction path (from_env, provision, the plugin later) passes here
-        if _host(self.address) not in _LOOPBACK:
+        m = _LOOPBACK_ADDRESS.fullmatch(self.address)
+        if not m or (m.group(1) and not 0 < int(m.group(1)) < 65536):
             raise SettingsError(
                 f"TypeDB address host {_host(self.address)!r} is not loopback; "
                 "TLS is disabled, so credentials would travel in plaintext"
