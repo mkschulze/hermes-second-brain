@@ -79,33 +79,37 @@ Plans:
 **Requirements**: RECL-02, RECL-03, RECL-04, RECL-05, RECL-06, RECL-07, ISOL-03, EVAL-01, EVAL-02
 **Success Criteria** (what must be TRUE):
   1. On a fixture-seeded project, a recall query returns notes found three ways: cosine similarity, concept keyword match, and 1–2 hop graph expansion. Results are fused with RRF, ranked by recency, link count and `last_used_at` staleness, and cut to the char budget. The recall path itself performs no writes. Embeddings come from the default local fastembed model, so no text leaves the machine. A hosted embedder is used only when explicitly configured.
-  2. Superseded, retracted and unapproved candidate notes never appear in results. A supersession counts only if the newer note is itself recallable. A query with no note above the absolute relevance floor returns nothing, and notes already injected in the session are not injected again.
+  2. Superseded, retracted and unapproved candidate notes never appear in results. A supersession counts only if the newer note is itself approved (not a pending candidate, not rejected, not retracted). A query with no note above the absolute relevance floor returns nothing, and notes already injected in the session are not injected again.
   3. Developer can get a recall trace that explains, for each candidate note, why it was or was not injected (score components, or the filter that excluded it).
   4. The eval harness runs the dev set (≥100 queries) and reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate, cross-project leaks, injected chars and latency. The cross-project canary (note stored in project A, queried from project B) reports 0 leaks.
   5. The first dev baseline is recorded, and the target hit rate is set from it. The heldout set exists, sealed and never run. It has ≥60 queries, is split by session cluster, and has ≥10 queries per category.
-**Plans**: 11 plans
+**Plans**: 13 plans
 
 Plans:
 **Wave 1**
 - [ ] 03-01-PLAN.md — Recall policy migration 0002 (is_approved / is_recallable) proven against a Python mirror at 64-300 links after the stats wait; schema-version test updates; v1 -> v2 upgrade
-- [ ] 03-02-PLAN.md — Local embedder: fastembed==0.9.1 (legitimacy checkpoint), CleanText-only port, config prefixes, offline load, explicit fetch, provider switch, FakeEmbedder
+- [ ] 03-02-PLAN.md — Local embedder: fastembed==0.9.1 (legitimacy checkpoint), CleanText-only port, config prefixes, offline load, explicit fetch, provider switch (hosted refused), FakeEmbedder
 - [ ] 03-03-PLAN.md — Pure RecallEngine: seed gate, concept leg, 1-2 hop expansion, RRF and factors, budget, already_injected, trace
-- [ ] 03-04-PLAN.md — Eval foundation (stdlib): fixture format and validator, metrics with intervals, compare, floor rule, seeded background, heldout seal and refusing loader
+- [ ] 03-04-PLAN.md — Eval foundation (stdlib): fixture format and validator, metrics with intervals and pinned keys, compare, floor rule, seeded background, heldout seal and refusing loader
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 03-05-PLAN.md — TypeDB reader (S1 parity vs numpy, READ-only, code-only errors), concept/expansion/diagnostic shapes, `brain recall SLUG "query" [--trace]`, RC-bump runbook entry
+- [ ] 03-05-PLAN.md — TypeDB reader with the S1 vector leg (parity vs numpy, READ-only, code-only errors) and `brain recall SLUG "query" [--trace]`
 - [ ] 03-06-PLAN.md — Dev fixtures part A: 14 tax/bookkeeping clusters, 56 queries
 - [ ] 03-07-PLAN.md — Dev fixtures part B: 14 software/agent-tooling clusters, 56 queries
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 03-08-PLAN.md — Heldout: 80 queries authored out of tree, sealed by MANIFEST.json, never run
-- [ ] 03-09-PLAN.md — Eval runner, seeding, embedding cache, cross-project canary (ISOL-03), ablation, floor sweep, dev-set balance test
+- [ ] 03-08-PLAN.md — Concept leg, 1-2 hop expansion and trace diagnostics on TypeDB; shape regression after the stats wait; RC-bump runbook entry
+- [ ] 03-09-PLAN.md — Heldout: 80 queries authored out of tree, sealed by MANIFEST.json, never run
+- [ ] 03-10-PLAN.md — Eval runner, seeding, embedding cache, pinned result schema, dev-set balance test, dev-only CLI gate
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 03-10-PLAN.md — First dev baseline (gemma), ablation, sweep; jina comparison; embedder decision checkpoint on a tie
+- [ ] 03-11-PLAN.md — Cross-project canary with control (ISOL-03), ablation, floor sweep, one-field overrides
 
 **Wave 5** *(blocked on Wave 4 completion)*
-- [ ] 03-11-PLAN.md — Target in its own commit, calibrated floors, four one-change trials
+- [ ] 03-12-PLAN.md — First dev baseline (gemma), ablation, sweep; jina comparison; embedder decision checkpoint on a tie
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 03-13-PLAN.md — Target in its own commit, calibrated floors, four one-change trials
 **Research**: Needed (`--research-phase`). Topics: embedder choice on the target hardware, threshold distribution on labelled pairs, behaviour above ~20k notes, and HNSW `ef` limits at strict thresholds.
 
 ### Phase 4: Hermes Plugin Read Path

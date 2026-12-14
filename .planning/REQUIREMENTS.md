@@ -39,7 +39,7 @@
 
 - [ ] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
 - [ ] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
-- [ ] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself recallable)
+- [ ] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself approved: not a pending candidate, not rejected, not retracted)
 - [ ] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
 - [ ] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
 - [ ] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected

@@ -468,18 +468,24 @@ The cross-project canary (ISOL-03) is separate, not a scored category.
 | A10 | RRF constant and 15-line implementation suffice (no library) | Don't Hand-Roll | Low |
 | A11 | Gemma Terms of Use are acceptable for a personal local tool (README line only) | Standard Stack | Licence note is already planned for Phase 6; jina-v2-base-de is the Apache-2.0 fallback |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Heldout sealing mode: encrypted blob with a user-held passphrase (A) or out-of-tree plaintext (B)?**
    - Known: both fit the roadmap wording; A enforces confirmation at Phase 6 by construction.
    - Unclear: whether the user wants to manage a passphrase.
    - Recommendation: A, decided at planning time with the user. Needs `/gsd-discuss-phase 3` or an explicit checkpoint.
+   - RESOLVED: Option B, plaintext out of tree (`~/.local/share/typedb_brain/heldout/heldout-v1.jsonl`, dir 0700, file 0600), only `eval/heldout/MANIFEST.json` in the repo. The loader needs `confirm=True` and a hash match; `--confirm-heldout` belongs to the Phase 6 gate command (03-CONTEXT.md Claude's Discretion "Heldout sealing" plus the 2026-12-14 amendment, D-21; plans 03-04 and 03-09).
 2. **Which eval query phrasing sources are allowed?** Real vague phrasing from the user's own Hermes sessions (`~/.hermes`) would make the dev set more realistic but is private TaxOn content.
    - Recommendation: author queries synthetically in the repo; optionally the user supplies 10-20 paraphrased real queries privately. Real-session queries get their proper test in the Phase 6 daily-driver period.
+   - RESOLVED: synthetic only, authored by Claude in the repo, no private Hermes session text; real-session phrasings are deferred to the Phase 6 daily-driver period (03-CONTEXT.md Eval sets, D-06, and Deferred Ideas; plans 03-06, 03-07, 03-09).
 3. **Final Phase 2 schema names and policy functions** (A1): the Phase 3 plan must start from the Phase 2 output. If Phase 2 changes `review`/supersession/retraction shapes, rerun `gpol.py`-style parity (policy mirror vs TypeQL) before building the eval.
+   - RESOLVED: the names were read from Phase 2's migration 0001 (kinds user_preference, project_fact, architectural_rule, learned_workflow; `review` owns `decision`; `retraction` and `supersession` exist). The policy ships as `is_approved` / `is_recallable` in migration 0002 and is checked against a Python mirror at 64-300 links after the statistics wait (03-CONTEXT.md Embedding & policy schema, D-03; plan 03-01).
 4. **Does the user want the anaphora category evaluated in Phase 3?** It requires the engine API to accept `context`; query formation (rolling topic summary) is Phase 4. Recommendation: keep `context` as an optional string in `RecallRequest` and test it with fixtures now; implement formation later.
+   - RESOLVED: yes. Anaphora is one of the eight categories and is evaluated with an optional `context` string on the request; query formation stays in Phase 4 (03-CONTEXT.md Eval sets, D-05; plan 03-03 `RecallRequest.context`, fixtures in plans 03-06 and 03-07).
 5. **Embedder default after the dev baseline.** Gemma is the default now. If dev shows jina-v2-base-de or MiniLM ties or wins within intervals, the user must choose between licence, footprint and quality. Plan a task that runs the same dev set across candidates (the harness makes this one command) and records the table.
+   - RESOLVED: `google/embeddinggemma-300m` stays the default. A dev comparison against `jinaai/jina-embeddings-v2-base-de` is recorded, and the user chooses at a checkpoint if jina ties or wins within the intervals (03-CONTEXT.md Embedding & policy schema, D-02; plan 03-12, applied in plan 03-13).
 6. **Concept leg depends on concepts existing.** Phase 5 creates concepts via extraction; in Phase 3 fixtures supply them by hand. If the real extractor produces sparse or noisy concepts the concept leg will help less than measured. Ablate (vector only vs +concept vs +expansion) in the baseline.
+   - RESOLVED: the baseline includes the ablation vector / vector+concept / full (03-CONTEXT.md Specific Ideas; `--ablation` in plan 03-11, recorded in the first baseline in plan 03-12).
 
 ## Environment Availability
 
