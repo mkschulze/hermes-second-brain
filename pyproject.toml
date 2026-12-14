@@ -16,8 +16,11 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not integration'"
-markers = ["integration: needs the brain TypeDB server; start it with scripts/brain-up and run: uv run --env-file .env pytest -m integration"]
+addopts = "-m 'not integration and not rehearsal'"
+markers = [
+    "integration: needs the brain TypeDB server; start it with scripts/brain-up and run: uv run --env-file .env pytest -m integration",
+    "rehearsal: starts throwaway TypeDB containers on free loopback ports (needs Docker); run: uv run pytest -m rehearsal",
+]
 
 [dependency-groups]
 dev = [
