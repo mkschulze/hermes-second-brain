@@ -1,0 +1,219 @@
+"""Seeded fake credentials in real provider formats, for the secret-filter tests.
+
+Nothing here is a literal key: every value is drawn from a fixed-seed generator at import time.
+"""
+
+import random
+import uuid
+
+rng = random.Random(20261214)
+
+URLSAFE = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+DIGITS = "0123456789"
+B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+B64 = ALNUM + "/+"
+
+
+def draw(alphabet: str, n: int) -> str:
+    return "".join(rng.choice(alphabet) for _ in range(n))
+
+
+def drawd(alphabet: str, n: int, digits: str = DIGITS) -> str:
+    """Random body with a digit at every 10th position, so every piece of 10+ chars has one (D-04)."""
+    chars = [rng.choice(alphabet) for _ in range(n)]
+    for i in range(5, n, 10):
+        chars[i] = rng.choice(digits)
+    return "".join(chars)
+
+
+def pw() -> str:
+    """A prose password: 8+ characters with a digit and a symbol, not ending in punctuation."""
+    return draw(LETTERS, 4) + "7!" + draw(LETTERS, 4) + "2k"
+
+
+def leaked(out: str, secret: str) -> bool:
+    """True when the whole secret, or any 16-character window of it (step 4), survives in out."""
+    return secret in out or any(
+        secret[i : i + 16] in out for i in range(0, max(1, len(secret) - 15), 4)
+    )
+
+
+ANT = "sk-ant-api03-" + drawd(URLSAFE, 93) + "AA"
+ANT_ADMIN = "sk-ant-admin01-" + drawd(URLSAFE, 93) + "AA"
+ANT_OAT = "sk-ant-oat01-" + drawd(URLSAFE, 93) + "AA"
+OPENAI_PROJ = "sk-proj-" + drawd(URLSAFE, 60) + "T3BlbkFJ" + drawd(URLSAFE, 60)
+OPENAI_LEGACY = "sk-" + drawd(ALNUM, 48)
+VOYAGE = "pa-" + drawd(URLSAFE, 43)
+ATLAS = "al-" + drawd(URLSAFE, 43)
+AWS_ID = "AKIA" + drawd(B32, 16, "234567")
+AWS_SECRET = drawd(B64, 40)
+GHP = "ghp_" + drawd(ALNUM, 36)
+GH_PAT = "github_pat_" + drawd(ALNUM, 22) + "_" + drawd(ALNUM, 59)
+SLACK = "xoxb-" + draw(DIGITS, 12) + "-" + draw(DIGITS, 13) + "-" + drawd(ALNUM, 24)
+GOOGLE = "AIza" + drawd(URLSAFE, 35)
+STRIPE_SK = "sk_live_" + drawd(ALNUM, 99)
+STRIPE_RK = "rk_live_" + drawd(ALNUM, 99)
+HF = "hf_" + drawd(ALNUM, 34)
+NPM = "npm_" + drawd(ALNUM, 36)
+GITLAB = "glpat-" + drawd(URLSAFE, 20)
+JWT = "eyJ" + draw(URLSAFE, 30) + ".eyJ" + draw(URLSAFE, 40) + "." + draw(URLSAFE, 43)
+PEM_BODY = [draw(B64, 64) for _ in range(4)]
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    + "\n".join(PEM_BODY)
+    + "\n-----END RSA PRIVATE KEY-----"
+)
+URI_PASSWORD = drawd(ALNUM, 20)
+EN_PASSWORD = pw()
+DE_PASSWORD = pw()
+ENV_OPENAI = "sk-" + drawd(ALNUM, 48)
+ENV_DB = drawd(ALNUM, 20)
+ENV_SLACK = "xoxb-" + draw(DIGITS, 12) + "-" + draw(DIGITS, 13) + "-" + drawd(ALNUM, 24)
+BEARER = drawd(URLSAFE, 40)
+
+ENV_BLOCK = (
+    f"OPENAI_API_KEY={ENV_OPENAI}\nDB_PASSWORD={ENV_DB}\nSLACK_TOKEN={ENV_SLACK}\n"
+)
+
+SINGLE: list[tuple[str, str, str]] = [
+    ("ant-api03", "here: " + ANT, ANT),
+    ("ant-admin01", "here: " + ANT_ADMIN, ANT_ADMIN),
+    ("ant-oat01", "here: " + ANT_OAT, ANT_OAT),
+    ("ant-env", f"ANTHROPIC_API_KEY={ANT}", ANT),
+    ("ant-json", '{"api_key": "' + ANT + '"}', ANT),
+    ("openai-proj", "use " + OPENAI_PROJ + " now", OPENAI_PROJ),
+    ("openai-legacy", "use " + OPENAI_LEGACY + " now", OPENAI_LEGACY),
+    ("voyage-bare", "voyage " + VOYAGE, VOYAGE),
+    ("voyage-env", f"VOYAGE_API_KEY={VOYAGE}", VOYAGE),
+    (
+        "voyage-curl",
+        f'curl -H "Authorization: Bearer {VOYAGE}" https://api.voyageai.com/v1/embeddings',
+        VOYAGE,
+    ),
+    ("atlas", "atlas " + ATLAS, ATLAS),
+    ("aws-key-id", "id " + AWS_ID + " end", AWS_ID),
+    ("aws-secret", "aws_secret_access_key = " + AWS_SECRET, AWS_SECRET),
+    ("github-ghp", "gh " + GHP, GHP),
+    ("github-pat", "gh " + GH_PAT, GH_PAT),
+    ("slack", "slack " + SLACK, SLACK),
+    ("google", "google " + GOOGLE, GOOGLE),
+    ("stripe-sk", "stripe " + STRIPE_SK, STRIPE_SK),
+    ("stripe-rk", "stripe " + STRIPE_RK, STRIPE_RK),
+    ("huggingface", "hf " + HF, HF),
+    ("npm", "npm " + NPM, NPM),
+    ("gitlab", "gl " + GITLAB, GITLAB),
+    ("jwt", "jwt " + JWT, JWT),
+    ("pem", "key:\n" + PEM + "\nafter", "\n".join(PEM_BODY)),
+    (
+        "uri-credentials",
+        f"postgresql://app:{URI_PASSWORD}@db.internal:5432/brain",
+        URI_PASSWORD,
+    ),
+    ("prose-en", f"the password is {EN_PASSWORD} for the db", EN_PASSWORD),
+    ("prose-de", f"das Passwort ist {DE_PASSWORD} fuer die DB", DE_PASSWORD),
+    ("env-block-openai", ENV_BLOCK, ENV_OPENAI),
+    ("env-block-db", ENV_BLOCK, ENV_DB),
+    ("env-block-slack", ENV_BLOCK, ENV_SLACK),
+    ("bearer-opaque", "Authorization: Bearer " + BEARER, BEARER),
+]
+
+SEPARATORS = {
+    "newline": "\n",
+    "space": " ",
+    "zero-width": "\u200b",
+    "concat": '" + "',
+    "crlf": "\r\n",
+    "soft-hyphen": chr(0xAD),
+}
+_SPLIT_KEYS = {
+    "ant": ANT,
+    "openai-proj": OPENAI_PROJ,
+    "voyage": VOYAGE,
+    "ghp": GHP,
+    "akia": AWS_ID,
+}
+
+SPLIT: list[tuple[str, str, str]] = [
+    (
+        f"{name}-{sep_name}",
+        "see " + key[: len(key) // 2] + sep + key[len(key) // 2 :] + " ok",
+        key,
+    )
+    for name, key in _SPLIT_KEYS.items()
+    for sep_name, sep in SEPARATORS.items()
+]
+SPLIT += [
+    ("ant-nul", "see " + ANT[:20] + "\x00" + ANT[20:] + " ok", ANT),
+    (
+        "ant-3way",
+        "see " + ANT[:35] + " " + ANT[35:70] + " " + ANT[70:] + " ok",
+        ANT,
+    ),
+]
+
+SPLIT_WINDOWS: list[tuple[str, list[str], str]] = [
+    (name, [key[: len(key) // 2], key[len(key) // 2 :]], key)
+    for name, key in _SPLIT_KEYS.items()
+]
+
+BENIGN: list[str] = [
+    "sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "commit 9fceb02d0ae598e95dc970b74767f19372d61af8 on main",
+    "id " + str(uuid.UUID(int=rng.getrandbits(128), version=4)),
+    "/Users/x/dev/src/typedb_brain/core/secrets.py",
+    "pa-ra-graph and pa-th-finder are normal words, as is al-ready a-lot",
+    "max_tokens=128000",
+    "the secret is everything.",
+    "the token budget is 4k tokens per turn",
+    "def get_token(self): return self._token",
+    "Die Umsatzsteuer-Identifikationsnummer DE123456789 steht auf der Rechnung.",
+    "Meine Steuer-ID 12 345 678 901 steht im Bescheid.",
+    "Bitte ueberweisen Sie auf IBAN DE89 3704 0044 0532 0130 00.",
+    "see docs/runbooks/rc-bump.md before an RC bump",
+    "re-run the 3-way merge at 10-20 ms",
+    "an API key is required for this endpoint.",
+]
+
+_HOMOGLYPH_KEY = "sk" + chr(0xFF0D) + "ant-api03-" + drawd(URLSAFE, 93) + "AA"
+_LETTERS_ONLY_VOYAGE = "pa-" + draw(LETTERS, 43)
+_LETTERS_ONLY_OPENAI = "sk-" + draw(LETTERS, 48)
+_OPAQUE = draw(ALNUM, 40)
+_SHORT_PW = draw(LETTERS, 5) + "9!"
+
+ACCEPTED_FALSE_NEGATIVES: list[tuple[str, str, str, str]] = [
+    (
+        "voyage-letters-only",
+        "voyage " + _LETTERS_ONLY_VOYAGE,
+        _LETTERS_ONLY_VOYAGE,
+        "D-04: a pa- body of letters only is indistinguishable from hyphenated prose",
+    ),
+    (
+        "openai-legacy-letters-only",
+        "use " + _LETTERS_ONLY_OPENAI,
+        _LETTERS_ONLY_OPENAI,
+        "D-04: a legacy sk- body of letters only is not told apart from a long word",
+    ),
+    (
+        "opaque-40",
+        "attachment " + _OPAQUE,
+        _OPAQUE,
+        "no prefix and no keyword: a bare random string looks like any identifier",
+    ),
+    (
+        "short-key-value",
+        "DB_PASSWORD=" + _SHORT_PW,
+        _SHORT_PW,
+        "KEY=value bodies under 8 characters stay (max_tokens=128000 style config)",
+    ),
+    (
+        "homoglyph-split",
+        "k " + _HOMOGLYPH_KEY,
+        _HOMOGLYPH_KEY,
+        "a fullwidth hyphen in the prefix defeats the prefix match (documented non-goal)",
+    ),
+]
+
+assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14
+assert len(ACCEPTED_FALSE_NEGATIVES) >= 5

@@ -1,0 +1,168 @@
+"""Contract of the secret filter: one choke point, local layer first, fail closed (SAFE-01)."""
+
+import re
+
+import pytest
+from secret_corpus import (
+    ACCEPTED_FALSE_NEGATIVES,
+    ALNUM,
+    ANT,
+    BENIGN,
+    SINGLE,
+    SPLIT,
+    SPLIT_WINDOWS,
+    draw,
+    leaked,
+)
+
+from typedb_brain.core.secrets import (
+    EGRESS_UNAVAILABLE,
+    REDACTED,
+    CleanText,
+    FilterRefused,
+    SecretFilter,
+    ensure_clean,
+    env_secret_values,
+    redact,
+    redact_window,
+)
+
+
+def hermes_like_egress(text):
+    """Imitates Hermes' head/tail masking: the middle of every 20+ character token goes."""
+    return re.sub(r"\S{20,}", lambda m: m.group()[:6] + "***" + m.group()[-4:], text)
+
+
+@pytest.mark.parametrize("name,text,secret", SINGLE, ids=[c[0] for c in SINGLE])
+def test_single_credentials_are_masked(name, text, secret):
+    assert not leaked(redact(text), secret)
+    assert not leaked(make().clean(text), secret)
+
+
+@pytest.mark.parametrize("name,text,secret", SPLIT, ids=[c[0] for c in SPLIT])
+def test_split_credentials_are_masked(name, text, secret):
+    assert not leaked(make().clean(text), secret)
+    assert not leaked(make(egress=hermes_like_egress).clean(text), secret)
+
+
+@pytest.mark.parametrize(
+    "name,parts,secret", SPLIT_WINDOWS, ids=[c[0] for c in SPLIT_WINDOWS]
+)
+def test_credentials_split_across_chunks_are_masked_in_every_part(name, parts, secret):
+    out = redact_window(parts)
+    assert len(out) == len(parts)
+    assert not any(leaked(p, secret) for p in out)
+    assert not leaked("".join(out), secret)
+    cleaned = make().clean_window(parts)
+    assert [type(c) for c in cleaned] == [CleanText] * len(parts)
+    assert not any(leaked(c, secret) for c in cleaned)
+    egressed = make(egress=hermes_like_egress).clean_window(parts)
+    assert not any(leaked(c, secret) for c in egressed)
+
+
+@pytest.mark.parametrize("text", BENIGN, ids=[f"benign{i}" for i in range(len(BENIGN))])
+def test_benign_text_is_unchanged(text):
+    assert redact(text) == text
+    assert make().clean(text) == text
+
+
+@pytest.mark.parametrize(
+    "name,text,secret,reason",
+    ACCEPTED_FALSE_NEGATIVES,
+    ids=[c[0] for c in ACCEPTED_FALSE_NEGATIVES],
+)
+def test_accepted_false_negatives_still_pass_through(name, text, secret, reason):
+    assert reason
+    # pinned: if a filter change starts catching one, move the entry to SINGLE
+    assert leaked(redact(text), secret)
+
+
+def test_window_with_a_benign_neighbour_keeps_it_intact():
+    out = redact_window(["hello there", "pa-ra-graph and more words"])
+    assert out == ["hello there", "pa-ra-graph and more words"]
+
+
+def test_clean_window_refuses_on_egress_placeholder():
+    with pytest.raises(FilterRefused):
+        make(egress=lambda t: EGRESS_UNAVAILABLE).clean_window(["a", "b"])
+
+
+def make(**kw):
+    return SecretFilter(exact_values=kw.pop("exact_values", lambda: ()), **kw)
+
+
+def test_anthropic_key_is_masked_and_result_is_cleantext():
+    out = make().clean("my key is " + ANT)
+    assert type(out) is CleanText
+    assert not leaked(out, ANT)
+    assert REDACTED in out
+
+
+def test_cleantext_cannot_be_constructed_directly():
+    with pytest.raises(TypeError):
+        CleanText("x")
+
+
+def test_ensure_clean_rejects_plain_str_and_passes_cleantext():
+    with pytest.raises(TypeError):
+        ensure_clean("x")
+    ok = make().clean("hi")
+    assert ensure_clean(ok) is ok
+
+
+def test_nul_is_stripped_and_nul_split_key_is_masked():
+    f = make()
+    assert f.clean("a\x00b") == "ab"
+    out = f.clean(ANT[:20] + "\x00" + ANT[20:])
+    assert not leaked(out, ANT)
+
+
+class Recorder:
+    def __init__(self, result=None, exc=None):
+        self.seen, self.result, self.exc = [], result, exc
+
+    def __call__(self, text):
+        self.seen.append(text)
+        if self.exc:
+            raise self.exc
+        return text if self.result is None else self.result
+
+
+def test_egress_sees_only_locally_redacted_text():
+    rec = Recorder()
+    make(egress=rec).clean("k " + ANT)
+    assert len(rec.seen) == 1 and not leaked(rec.seen[0], ANT)
+
+
+def _refusals():
+    return [
+        ("hello", Recorder(result=EGRESS_UNAVAILABLE)),
+        ("hello", Recorder(exc=RuntimeError("secret text hello"))),
+        ("lone \ud800 surrogate hello", None),
+    ]
+
+
+@pytest.mark.parametrize("text,egress", _refusals())
+def test_failures_raise_filterrefused_without_text_or_cause(text, egress):
+    with pytest.raises(FilterRefused) as ei:
+        make(egress=egress).clean(text)
+    exc = ei.value
+    assert "hello" not in str(exc) and "surrogate" not in str(exc)
+    assert exc.__cause__ is None and exc.__suppress_context__ is True
+
+
+def test_exact_values_are_masked_without_a_known_prefix():
+    v = draw(ALNUM, 24)
+    out = make(exact_values=lambda: [v]).clean("x " + v + " y")
+    assert v not in out and REDACTED in out
+
+
+def test_env_secret_values_picks_long_secret_named_values():
+    long1, long2 = "A" * 12, "B" * 9
+    env = {
+        "ANTHROPIC_API_KEY": long1,
+        "DB_PASS": long2,
+        "HOME": "/Users/x",
+        "SHORT_TOKEN": "abc",
+    }
+    assert sorted(env_secret_values(env)) == sorted([long1, long2])
