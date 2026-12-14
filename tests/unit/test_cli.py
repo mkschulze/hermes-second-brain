@@ -45,6 +45,7 @@ def clean_env(monkeypatch, tmp_path):
         ["init", "ok", "--dim", "0"],
         ["init", "ok", "--dim", "70000"],
         ["init", "ok", "--embedding-model", ""],
+        ["migrate", "Bad Slug"],
         [],
     ],
 )
@@ -59,7 +60,7 @@ def test_help_exits_0_and_lists_subcommands(capsys):
         cli.main(["--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "init" in out
+    assert "init" in out and "migrate" in out
 
 
 def test_missing_settings_returns_1(clean_env, no_connect, capsys):

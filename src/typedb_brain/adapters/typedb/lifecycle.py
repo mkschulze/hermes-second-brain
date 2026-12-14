@@ -7,7 +7,7 @@ from datetime import datetime
 from typedb.driver import TransactionType
 
 from ...core.project import EmbeddingConfig, NamePolicy
-from . import queries
+from . import migrate, queries
 from .connection import read_meta
 from .errors import InitFailed, NotInitialised, ProjectExists, error_code
 from .values import UtcDatetime, utc_now
@@ -49,6 +49,8 @@ def create_project_db(
     except Exception as e:  # noqa: BLE001 - any failure after create must clean up
         _drop_if_uninitialised(driver, name)
         raise InitFailed(f"brain init of {name} failed ({error_code(e)})") from None
+    # a database that is valid at v1 stays if this fails; brain migrate retries
+    migrate.migrate(driver, name)
     return name
 
 

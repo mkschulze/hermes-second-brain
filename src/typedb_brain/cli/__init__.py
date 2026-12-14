@@ -8,6 +8,7 @@ from pathlib import Path
 from ..adapters.typedb.connection import inspect_project
 from ..adapters.typedb.errors import BrainError, error_code
 from ..adapters.typedb.lifecycle import create_project_db
+from ..adapters.typedb.migrate import migrate
 from ..core.project import (
     DEFAULT_EMBEDDING,
     PRODUCTION_NAMING,
@@ -31,6 +32,8 @@ def _parser() -> argparse.ArgumentParser:
     init.add_argument("--dim", type=int, default=DEFAULT_EMBEDDING.dim)
     init.add_argument("--doc-prefix", default=DEFAULT_EMBEDDING.doc_prefix)
     init.add_argument("--query-prefix", default=DEFAULT_EMBEDDING.query_prefix)
+    migrate_cmd = sub.add_parser("migrate", help="apply pending schema migrations")
+    migrate_cmd.add_argument("slug", type=parse_slug)
     return parser
 
 
@@ -48,6 +51,14 @@ def _init(driver, args, naming: NamePolicy, embedding: EmbeddingConfig) -> None:
         f"initialised {name}: schema_version {meta.schema_version}, "
         f"embedding {meta.embedding.model_id} dim {meta.embedding.dim}"
     )
+
+
+def _migrate(driver, args, naming: NamePolicy) -> None:
+    meta = inspect_project(driver, naming, args.slug)
+    applied = migrate(driver, meta.db_name)
+    after = applied[-1] if applied else meta.schema_version
+    note = "" if applied else " (nothing to apply)"
+    print(f"{meta.db_name}: schema_version {meta.schema_version} -> {after}{note}")
 
 
 def main(
@@ -74,6 +85,8 @@ def main(
         driver = connect(settings if settings is not None else _settings())
         if args.command == "init":
             _init(driver, args, naming, embedding)
+        else:
+            _migrate(driver, args, naming)
         return 0
     except (BrainError, SettingsError, ProvisionError) as e:
         print(f"brain: {e}", file=sys.stderr)
