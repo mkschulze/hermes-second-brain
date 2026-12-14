@@ -30,6 +30,25 @@ All analog paths are git-tracked (checked via `git ls-files src tests`). Line nu
 | `docs/runbooks/rc-bump.md` (modify) | doc | n/a | itself; `tests/unit/test_runbook.py` guards it | exact |
 | `pyproject.toml`, `uv.lock` (modify: fastembed==0.9.1) | config | n/a | existing pins | exact |
 
+### Name reconciliation (plan-check iteration 2)
+
+The PLAN files are authoritative for file names. This map links the names above to the plan names, and gives the analog for plan files the table does not list.
+
+| Name in this map | Plan file name(s) | Plan | Analog |
+|---|---|---|---|
+| `tests/unit/test_embedder_input.py` | `tests/unit/test_embedder.py` | 03-02 | `tests/unit/test_secrets.py` |
+| `tests/integration/test_recall_readonly.py` | `tests/integration/test_recall_read.py` | 03-05 | `test_transactions.py`, `test_writes.py` |
+| `tests/unit/test_eval_manifest.py` | `tests/unit/test_eval_heldout.py` (loader and seal, tmp files) and `tests/unit/test_eval_heldout_manifest.py` (committed manifest) | 03-04, 03-09 | `tests/unit/test_manifest.py` |
+| `eval/loader.py` | no such file: `eval/fixtures.py` (`load`, dev set) and `eval/heldout.py` (`load_heldout`, refusing loader) | 03-04 | `tests/populate.py`; `adapters/typedb/export.py::read_manifest` for the hash check |
+| `eval/fixtures/*.jsonl` | `eval/fixtures/dev/part-a.jsonl`, `part-b.jsonl`; sample `tests/data/eval_sample.jsonl` | 03-06, 03-07, 03-04 | `tests/secret_corpus.py` |
+| (not listed) `tests/fake_embedder.py` | same | 03-02 | `tests/populate.py::_unit` |
+| (not listed) `eval/models.py` | same | 03-02 | `core/project.py` (`EmbeddingConfig`, `DEFAULT_EMBEDDING`) and the `cli/__init__.py` subparser block |
+| (not listed) `tests/unit/test_recall_engine.py`, `test_rank.py`, `test_budget.py` | same | 03-03 | `tests/unit/test_boundary.py` |
+| (not listed) `eval/metrics.py`, `eval/compare.py` | same | 03-04 | `core/boundary.py` (pure validated functions) |
+| (not listed) `eval/background.py`, `eval/heldout.py` | same | 03-04 | `tests/populate.py`; `export.py::read_manifest` |
+| (not listed) `tests/unit/test_eval_fixtures.py`, `test_eval_metrics.py`, `test_eval_stats.py`, `test_eval_background.py` | same | 03-04 | `tests/unit/test_manifest.py` (fixtures), `tests/unit/test_boundary.py` (the rest) |
+| `eval/heldout/MANIFEST.json` | same | 03-09 | `versions.toml` |
+
 ## Pattern Assignments
 
 ### Recall queries in `adapters/typedb/queries.py`
@@ -132,7 +151,7 @@ The `main` dispatch has a final `else: _restore`, so insert a `recall` branch be
 **Structural tests:** `test_typeql_text_lives_only_in_queries_py` also scans `eval/`? No, it scans only `src/typedb_brain`. Keep eval TypeQL-free anyway and go through the engine.
 
 ### `eval/` (dev-only)
-Top-level package, not shipped, not imported by the plugin. Check the `pyproject.toml` packaging (`[tool.hatch]` or similar) so that `eval` is excluded from the wheel and importable for `python -m eval.runner`. `tests/populate.py` is the closest analog for deterministic seeding. Stats use stdlib only. The heldout loader refuses without `--confirm-heldout` plus a hash match against `MANIFEST.json`. No code path runs heldout. Per the user's global rules, the heldout run is a single-use gate that needs user confirmation. Phase 3 never runs it.
+Top-level package, not shipped, not imported by the plugin. Check the `pyproject.toml` packaging (`[tool.hatch]` or similar) so that `eval` is excluded from the wheel and importable for `python -m eval.runner`. `tests/populate.py` is the closest analog for deterministic seeding. Stats use stdlib only. The heldout loader refuses without `--confirm-heldout` plus a hash match against `MANIFEST.json` (superseded by the 03-CONTEXT W4 amendment of 2026-12-14: in Phase 3 the loader takes the Python keyword `confirm=True`; `--confirm-heldout` belongs to the Phase 6 gate command). No code path runs heldout. Per the user's global rules, the heldout run is a single-use gate that needs user confirmation. Phase 3 never runs it.
 
 ## Shared Patterns
 

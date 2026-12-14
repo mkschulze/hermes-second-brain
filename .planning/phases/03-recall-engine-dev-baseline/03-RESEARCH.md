@@ -67,7 +67,7 @@ The phase builds a pure-Python `RecallEngine` over a read-only repository and an
 | Read-only guarantee | TypeDB READ transaction (server rejects writes with `TSV9`) | unit test | Structural, not by convention |
 | Project isolation | One `Repository` per database, no project argument anywhere | eval canary | Same structural rule as ISOL-01 |
 | Eval harness, metrics, intervals | `eval/` (not imported by Hermes) | core engine | Seeds throwaway DBs via the repository, bypassing extraction |
-| Heldout sealing | `eval/` tooling + user-held passphrase | manifest in repo | Process rule enforced by tooling that makes accidents hard |
+| Heldout sealing | `eval/` tooling + out-of-tree plaintext + manifest (03-CONTEXT; passphrase option not chosen) | manifest in repo | Process rule enforced by tooling that makes accidents hard |
 
 ## Standard Stack
 
@@ -439,7 +439,7 @@ The cross-project canary (ISOL-03) is separate, not a scored category.
 **Heldout sealing options.**
 - Option A (recommended): author the heldout clusters and queries as `eval/heldout/heldout-v1.jsonl`, then immediately run a seal script: `openssl enc -aes-256-cbc -pbkdf2 -salt -in ... -out heldout-v1.sealed -pass stdin`, compute SHA-256 of the plaintext and the sealed file, write `MANIFEST.json` (counts per category and cluster ids, hashes, authoring date), delete the plaintext. The passphrase is chosen by the user and not stored in the repo; Phase 6's gate asks the user for it, which also enforces the confirmation. A unit test verifies the sealed file hash against the manifest without decrypting.
 - Option B: plaintext outside the working tree (for example under the user's home), manifest with hashes in the repo. Simpler, no passphrase, weaker (any process with file access can read it).
-- Both need the heldout authored by a step that is not the tuning step, and a loader that refuses heldout fixtures without an explicit `--confirm-heldout` flag; the run ledger itself is EVAL-03 in Phase 6, but the refusing loader and manifest belong in Phase 3 (the roadmap criterion is "exists, sealed, never run").
+- Both need the heldout authored by a step that is not the tuning step, and a loader that refuses heldout fixtures without an explicit `--confirm-heldout` flag (superseded by the 03-CONTEXT W4 amendment: the Phase 3 loader takes `confirm=True`, and `--confirm-heldout` belongs to the Phase 6 gate command); the run ledger itself is EVAL-03 in Phase 6, but the refusing loader and manifest belong in Phase 3 (the roadmap criterion is "exists, sealed, never run").
 - Dev fixture files also get a manifest hash recorded in each result so a quietly edited dev set shows up.
 
 ## State of the Art

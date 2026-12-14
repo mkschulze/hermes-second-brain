@@ -43,7 +43,7 @@
 - [ ] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
 - [ ] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
 - [ ] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected
-- [ ] **RECL-07**: Embedding provider is configurable; default is a local fastembed model (text stays on the machine); hosted APIs are opt-in
+- [ ] **RECL-07**: Embedding provider is configurable; default is a local fastembed model (text stays on the machine); hosted APIs are opt-in (Phase 3: local default plus refusal of unconfigured hosted providers; the hosted adapter is deferred to a later phase per 03-CONTEXT)
 
 ### Plugin
 
