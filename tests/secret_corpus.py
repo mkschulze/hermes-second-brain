@@ -193,6 +193,7 @@ BENIGN: list[str] = [
     "an API key is required for this endpoint.",
     "PWD=/Users/x/dev/typedb_brain and basic auth is described in the docs",
     "Authorization: Basic",
+    "PWD=/home/user/project and PWD: ~/dev and PWD=C:\\Users\\x\\dev",
 ]
 
 _HOMOGLYPH_KEY = "sk" + chr(0xFF0D) + "ant-api03-" + drawd(URLSAFE, 93) + "AA"
@@ -457,6 +458,33 @@ SINGLE += [
     ("kw-p4ssword", f"P4ssword: {_W[6]}", _W[6]),
     ("kw-zero-width", f"pass{ZW}word: {_W[7]}", _W[7]),
     ("kw-zero-width-prose", f"the pa{ZW}ss{ZW}word is {_W[7]}", _W[7]),
+]
+
+# Review follow-up: ODBC PWD is a password; sentence punctuation is only trimmed from unquoted
+# values; Basic credentials and prefix keys longer than their old 512 cap leave no tail.
+_O = [pw() for _ in range(3)]
+_Q = [draw(LETTERS, 9) + "!", draw(LETTERS, 9) + "?", draw(LETTERS, 9) + ")"]
+_LONG_BASIC = draw(B64, 700)
+_LONG_ANT = "sk-ant-api03-" + drawd(URLSAFE, 640)
+_LONG_JWT = (
+    "eyJ" + draw(URLSAFE, 30) + ".eyJ" + draw(URLSAFE, 40) + "." + draw(URLSAFE, 4300)
+)
+_LONG_KV = drawd(ALNUM, 700)
+SINGLE += [
+    (
+        "odbc-semicolon-pwd",
+        f"DRIVER={{ODBC}};SERVER=db;UID=sa;PWD={_O[0]}",
+        _O[0],
+    ),
+    ("odbc-pwd-first", f"PWD={_O[1]};UID=sa;SERVER=db;DRIVER={{ODBC}}", _O[1]),
+    ("pwd-upper-colon", f"PWD: {_O[2]}", _O[2]),
+    ("quoted-prose-bang", f'the password is "{_Q[0]}" ok', _Q[0]),
+    ("quoted-prose-question", f"the password is '{_Q[1]}' ok", _Q[1]),
+    ("quoted-prose-paren", f'das Passwort ist "{_Q[2]}" ok', _Q[2]),
+    ("basic-long", f"Authorization: Basic {_LONG_BASIC} next", _LONG_BASIC),
+    ("prefix-key-over-cap", f"key {_LONG_ANT} next", _LONG_ANT),
+    ("jwt-last-segment-over-cap", f"jwt {_LONG_JWT} next", _LONG_JWT),
+    ("keyword-value-over-cap", f"API_KEY={_LONG_KV} next", _LONG_KV),
 ]
 
 assert len(SINGLE) >= 28 and len(SPLIT) >= 26 and len(BENIGN) >= 14

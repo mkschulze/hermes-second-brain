@@ -86,11 +86,13 @@ def _family(
 
 # One keyword list for the key=value and the prose form (finding 1). Password-like names accept
 # numeric-only values; token-like names need a letter in the value so max_tokens=128000 stays
-# untouched (finding 6). PASS must be a whole word (not bypass/compass); a bare upper-case PWD is the
-# shell's working directory, not a password, so it is excluded (pwd= and DB_PWD= are keywords).
+# untouched (finding 6). PASS must be a whole word (not bypass/compass).
+# A bare upper-case PWD is the shell's working directory only when it starts a token (not after ";",
+# as in an ODBC string) and its value is a path with no ";" or "=" in it (not "UID=sa;PWD=/x;...").
+_SHELL_PWD = r"(?<![A-Za-z0-9_;])PWD\b['\"]?\s*[=:]\s*['\"]?(?:[/~]|[A-Za-z]:[\\/])[^\s;=]{0,512}(?:\s|\Z)"
 _KW_SECRET = (
     r"P[A4]SSW[O0]R[DT]|PASSWD|PASSPHRASE|(?<![A-Z])PASS(?![A-Z])|SECRET|CREDENTIAL|KENNWORT"
-    r"|(?-i:(?!(?<![A-Za-z0-9_])PWD\b))(?<![A-Z])PWD(?![A-Z])|(?<![A-Z])PSW(?![A-Z])"
+    rf"|(?-i:(?!{_SHELL_PWD}))(?<![A-Z])PWD(?![A-Z])|(?<![A-Z])PSW(?![A-Z])"
 )
 _KW_TOKEN = r"API[ _-]?KEY|TOKEN|(?:PRIVATE|ACCESS|ENCRYPTION)[ _-]?KEY"
 _EXPLICIT = r"['\"]?\s*[=:]\s*"
@@ -234,7 +236,7 @@ _FAMILIES = (
     ),
     _family(
         "basic-auth",
-        r"(?i)\bauthorization['\"]?\s*[=:]\s*['\"]?basic\s+(?P<body>[A-Za-z0-9+/]{8,512}={0,2})",
+        r"(?i)\bauthorization['\"]?\s*[=:]\s*['\"]?basic\s+(?P<body>[A-Za-z0-9+/_-]{8,}+={0,2})",
         body_rule=False,
         squash=False,
     ),
@@ -261,24 +263,55 @@ def _is_separator(ch: str) -> bool:
     return ch.isspace() or ch in _SEPARATORS or ord(ch) < 32
 
 
+# the rest of a token after a capped match: up to whitespace or a quote (possessive, so linear)
+_TAIL = re.compile(r"[^\s'\"]*+")
+_CAP = 512  # the cap of the unquoted keyword value; a prefix key may also be longer than its cap
+_QUOTES = "'\""
+
+
+def _plain(body: str) -> str:
+    """The value without its quotes, or without trailing sentence punctuation if unquoted."""
+    if len(body) > 1 and body[0] in _QUOTES and body[-1] == body[0]:
+        return body[1:-1]
+    return body.rstrip(".,;:!?)")
+
+
+def _capped(fam: _Family, body: str | None) -> bool:
+    """Whether the match may have stopped at its length cap, with the token running on."""
+    if not fam.rescan:
+        return fam.squash or fam.name in ("jwt", "bearer")
+    # keyword families: only an unquoted value that hit the cap (a quoted one ends at its quote)
+    return (
+        body is not None
+        and len(body) == _CAP
+        and not (body[0] in _QUOTES and body[-1] == body[0])
+    )
+
+
 def _scan(text: str) -> list[Span]:
     spans = []
     for fam in _FAMILIES:
-        pos = 0
+        pos = reach = 0
         while m := fam.regex.search(text, pos):
             # keyword families resume inside the matched value, so a keyword swallowed as the value
             # of an outer keyword ("credentials:" then "password: X") is still matched on its own;
             # every other family resumes after its match (rescanning those is quadratic)
-            pos = m.start("body") if fam.rescan else m.end()
             body = m.groupdict().get("body")
+            start, end = m.span()
+            if _capped(fam, body):
+                # mask the rest of the token too, so no tail of a long key survives; reach
+                # remembers how far an earlier match already scanned (one forward pass in all)
+                end = reach if end <= reach else _TAIL.match(text, end).end()
+                reach = max(reach, end)
+            pos = m.start("body") if fam.rescan else end
             # trailing sentence punctuation is no "symbol" ("the secret is everything.")
             if (
                 fam.body_rule
                 and body is not None
-                and not _NOT_PLAIN.search(body.strip("'\"").rstrip(".,;:!?)"))
+                and not _NOT_PLAIN.search(_plain(body))
             ):
                 continue
-            spans.append(m.span())
+            spans.append((start, end))
     return spans
 
 
