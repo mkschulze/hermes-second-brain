@@ -70,7 +70,7 @@ created: "2026-12-14"
 
 *Accepted risks do not resurface in future audit runs.*
 
-Deferred review findings with a security angle (not threats_open): IN-02 loopback guard only in `Settings.from_env` (revisit in Phase 4); IN-01/IN-04 see 01-REVIEW-DISPOSITION.md.
+Deferred review findings with a security angle (not threats_open): IN-02 fixed in aebf75e (guard in Settings.__post_init__); IN-01/IN-04 see 01-REVIEW-DISPOSITION.md.
 
 ---
 

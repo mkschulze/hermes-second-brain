@@ -87,7 +87,6 @@ None yet.
 ### Blockers/Concerns
 
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
-- [Phase 1 → 4]: Loopback guard lives only in `Settings.from_env`; extend to `Settings()`/`connect()` when the plugin builds settings (review IN-02).
 - [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
 - [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
 

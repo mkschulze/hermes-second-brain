@@ -13,6 +13,6 @@ updated: 2026-12-14
 | WR-03 (pass 1) | warning | read_env_file diverges from uv --env-file on quotes / no-`=` lines | fixed | cc06863 |
 | WR-01 (pass 2) | warning | Duplicate .env keys: uv keeps first, read_env_file kept last | fixed | ee09399 |
 | IN-01 | info | UnicodeDecodeError / TOMLDecodeError still escape main() with a traceback | open (deferred) | operator-facing only |
-| IN-02 | info | Loopback guard only in Settings.from_env, not Settings()/connect()/provision() | open (deferred) | revisit in Phase 4 plugin wiring |
+| IN-02 | info | Loopback guard only in Settings.from_env, not Settings()/connect()/provision() | fixed (user decision) | aebf75e |
 | IN-03 | info | Shell-exported vars override .env under uv --env-file; brain-up ignores them | open (deferred) | document |
 | IN-04 | info | Nits: wrong test comment; `.env created` not printed on later failure; "Invalid credential" text match (use CXN16); cwd-relative paths; non-atomic ensure_env_file | open (deferred) | re-check text match on each RC bump |
