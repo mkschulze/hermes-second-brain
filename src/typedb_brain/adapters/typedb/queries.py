@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
-from ...core.identifiers import NoteKind, label
+from ...core.identifiers import LinkKind, NoteKind, SourceKind, label
 from ...core.project import EmbeddingConfig
 
 META_KEY = "brain"
@@ -52,6 +52,95 @@ def insert_note(
         f"given {given}; match not {{ $x isa note, has note_id == $i; }}; "
         f"insert $n isa {label(kind, NoteKind)}, {has};"
     )
+
+
+def insert_link(kind: LinkKind) -> str:
+    """supports/refines/contradicts/related between two existing notes; one per kind and pair."""
+    k = label(kind, LinkKind)
+    return (
+        "given $a: string, $b: string, $ra: datetime, $o: string; "
+        "match $x isa note, has note_id == $a; $y isa note, has note_id == $b; "
+        f"not {{ $l isa {k} (source: $x, target: $y); }}; "
+        f"insert $l isa {k} (source: $x, target: $y), has recorded_at == $ra, has origin == $o;"
+    )
+
+
+# newer/older, never source/target: the overridden roles refuse them (INF11, P2-F20).
+INSERT_SUPERSESSION = (
+    "given $a: string, $b: string, $ra: datetime, $o: string; "
+    "match $x isa note, has note_id == $a; $y isa note, has note_id == $b; "
+    "not { $l isa supersession (newer: $x, older: $y); }; "
+    "insert $l isa supersession (newer: $x, older: $y), has recorded_at == $ra, has origin == $o;"
+)
+INSERT_SESSION = (
+    "given $s: string, $ra: datetime; "
+    "match not { $x isa session, has session_id == $s; }; "
+    "insert $x isa session, has session_id == $s, has recorded_at == $ra;"
+)
+INSERT_EPISODE = (
+    "given $e: string, $s: string, $t: string, $ra: datetime; "
+    "match $x isa session, has session_id == $s; "
+    "not { $y isa episode, has episode_id == $e; }; "
+    "insert $y isa episode, has episode_id == $e, has transcript == $t, has recorded_at == $ra; "
+    "session_episode (session: $x, episode: $y);"
+)
+_SOURCE_ID = {SourceKind.SESSION: "session_id", SourceKind.EPISODE: "episode_id"}
+
+
+def insert_derivation(
+    source_kind: SourceKind, with_version: bool, with_model: bool
+) -> str:
+    kind = label(source_kind, SourceKind)
+    given = "$i: string, $src: string"
+    has = ""
+    if with_version:
+        given += ", $ev: string"
+        has += ", has extraction_version == $ev"
+    if with_model:
+        given += ", $mi: string"
+        has += ", has model_id == $mi"
+    return (
+        f"given {given}; match $n isa note, has note_id == $i; "
+        f"$s isa {kind}, has {_SOURCE_ID[source_kind]} == $src; "
+        "not { $d isa derivation (source: $s, note: $n); }; "
+        f"insert $d isa derivation (source: $s, note: $n){has};"
+    )
+
+
+# put only where identity is the whole pattern (D-09, P2-F4): no clock, no other attribute.
+PUT_CONCEPT = "given $n: string; put $c isa concept, has concept_name == $n;"
+NOTE_EXISTS = "given $i: string; match $n isa note, has note_id == $i; select $n;"
+PUT_MENTION = (
+    "given $i: string, $n: string; "
+    "match $x isa note, has note_id == $i; $c isa concept, has concept_name == $n; "
+    "put mention (note: $x, concept: $c);"
+)
+INSERT_REVIEW = (
+    "given $i: string, $d: string, $da: datetime, $by: string; "
+    "match $n isa note, has note_id == $i; not { $r isa review (note: $n); }; "
+    "insert $r isa review (note: $n), has decision == $d, has decided_at == $da, has decided_by == $by;"
+)
+
+
+def insert_retraction_record(with_reason: bool) -> str:
+    given = "$i: string, $ra: datetime, $by: string"
+    has = ", has retracted_at == $ra, has retracted_by == $by"
+    if with_reason:
+        given += ", $re: string"
+        has += ", has retraction_reason == $re"
+    return (
+        f"given {given}; match $n isa note, has note_id == $i; "
+        "not { $r isa retraction (note: $n); }; "
+        f"insert $r isa retraction (note: $n){has};"
+    )
+
+
+# The only query that changes a note attribute (with SET_SCHEMA_VERSION on brain_meta).
+TOUCH_LAST_USED = (
+    "given $i: string, $t: datetime; "
+    "match $n isa note, has note_id == $i; "
+    "update $n has last_used_at == $t;"
+)
 
 
 _FILE = re.compile(r"(\d{4})_([a-z0-9_]+)\.tql")
