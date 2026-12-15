@@ -9,12 +9,13 @@ import logging
 from collections.abc import Sequence
 
 from .adapters.typedb.connection import OpenProject, inspect_project, open_project
-from .adapters.typedb.errors import BrainError, ReadFailed, error_code
+from .adapters.typedb.errors import BrainError, ReadFailed, WriteFailed, error_code
 from .adapters.typedb.queries import MAX_VECTOR_LIMIT
-from .adapters.typedb.recall_read import RecallReader
+from .adapters.typedb.recall_read import NEEDS_REVIEW, RecallReader
 from .adapters.typedb.repository import Repository
-from .core.extraction_model import BatchState, Neighbour
-from .core.identifiers import ExtractionState
+from .core.extraction_model import BatchState, CommitPlan, Neighbour
+from .core.identifiers import Decision, ExtractionState
+from .core.ports import NoteRecord, NoteSummary, StatusCounts
 from .core.project import EmbeddingConfig, NamePolicy
 from .core.recall import RecallConfig, RecallEngine, RecallRequest, RecallResult
 from .core.secrets import CleanText
@@ -150,6 +151,114 @@ class Backend:
         found = self._read(lambda s: s.batch_state(batch_key))
         return (
             None if found is None else BatchState(ExtractionState(found[0]), found[1])
+        )
+
+    # --- review and status reads (Plan 05-05) ---
+
+    def list_notes(self, *, pending_only: bool = False) -> list[NoteSummary]:
+        """Every note with its status; pending_only gives exactly the candidates (REVW-01).
+
+        shortcut: one given row per note; page this when a graph outgrows a few thousand notes.
+        """
+
+        def read(snap):
+            notes = snap.all_notes()
+            ids = [i for i, kind in notes if not pending_only or kind in NEEDS_REVIEW]
+            found = snap.summaries(ids)
+            return [n for n in found if not pending_only or n.status == "candidate"]
+
+        return self._read(read)
+
+    def note_record(self, note_id: str) -> NoteRecord | None:
+        return self._read(lambda s: s.record(note_id))
+
+    def status_counts(self) -> StatusCounts:
+        def read(snap):
+            notes = snap.summaries([i for i, _ in snap.all_notes()])
+            by_status = dict.fromkeys(
+                ("live", "candidate", "rejected", "retracted", "superseded"), 0
+            )
+            kinds: dict[str, int] = {}
+            for n in notes:
+                by_status[n.status] += 1
+                kinds[n.kind] = kinds.get(n.kind, 0) + 1
+            return StatusCounts(
+                kinds,
+                by_status["live"],
+                by_status["candidate"],
+                by_status["rejected"],
+                by_status["retracted"],
+                by_status["superseded"],
+                snap.batch_counts(),
+            )
+
+        return self._read(read)
+
+    def pending_count(self) -> int:
+        """Candidates among the steering kinds only.
+
+        shortcut: one pass over the steering ids per call; cache it when it shows up in prefetch latency.
+        """
+
+        def read(snap):
+            ids = [i for i, kind in snap.all_notes() if kind in NEEDS_REVIEW]
+            return sum(
+                1 for r, _ in snap.exclusion_reasons(ids).values() if r == "candidate"
+            )
+
+        return self._read(read)
+
+    # --- write pass-throughs: the Repository already maps driver errors to WriteFailed (Plan 05-02) ---
+
+    def _write(self, fn):
+        try:
+            return fn()
+        except (
+            BrainError,
+            TypeError,
+            ValueError,
+        ):  # already code-only, or the caller's input
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise WriteFailed(error_code(e)) from None
+
+    def commit(self, plan: CommitPlan) -> bool:
+        return self._write(lambda: self._repo.commit(plan))
+
+    def mark_batch(
+        self,
+        batch_key: str,
+        session_id: str,
+        *,
+        state: ExtractionState,
+        attempts: int,
+        version: str,
+    ) -> bool:
+        return self._write(
+            lambda: self._repo.mark_batch(
+                batch_key, session_id, state=state, attempts=attempts, version=version
+            )
+        )
+
+    def record_review(
+        self, note_id: str, decision: Decision, *, decided_by: str
+    ) -> bool:
+        return self._write(
+            lambda: self._repo.record_review(note_id, decision, decided_by=decided_by)
+        )
+
+    def retract(
+        self,
+        note_id: str,
+        *,
+        retracted_by: str,
+        reason: str | None = None,
+        redact: bool = True,
+    ) -> bool:
+        return self._write(
+            lambda: self._repo.retract(
+                note_id, retracted_by=retracted_by, reason=reason, redact=redact
+            )
         )
 
     def add_episode(

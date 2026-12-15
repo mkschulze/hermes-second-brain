@@ -6,10 +6,10 @@ from datetime import UTC, datetime
 import pytest
 
 from typedb_brain.adapters.typedb.connection import OpenProject
-from typedb_brain.adapters.typedb.errors import ReadFailed
+from typedb_brain.adapters.typedb.errors import ReadFailed, WriteFailed
 from typedb_brain.backend import Backend, neighbours_of
 from typedb_brain.core.extraction_model import BatchState
-from typedb_brain.core.identifiers import ExtractionState
+from typedb_brain.core.identifiers import Decision, ExtractionState
 from typedb_brain.core.ports import NoteDetails
 from typedb_brain.core.project import EmbeddingConfig
 
@@ -146,3 +146,44 @@ def test_existing_ids_is_a_frozenset():
             return {"a"}
 
     assert backend(_Reader(Snap())).existing_ids(["a", "b"]) == frozenset({"a"})
+
+
+class _Repo:
+    def __init__(self, error):
+        self.error = error
+
+    def _boom(self, *a, **k):
+        raise self.error
+
+    commit = mark_batch = record_review = retract = _boom
+
+
+WRITES = [
+    lambda b: b.commit(None),
+    lambda b: b.mark_batch(
+        "k", "s", state=ExtractionState.PENDING, attempts=0, version="v"
+    ),
+    lambda b: b.record_review("n", Decision.ACCEPTED, decided_by="cli:x"),
+    lambda b: b.retract("n", retracted_by="cli:x"),
+]
+
+
+@pytest.mark.parametrize("write", WRITES)
+def test_a_driver_error_in_a_write_is_a_code_only_write_failure(write):
+    b = backend(None)
+    b._repo = _Repo(RuntimeError("SECRET-driver-text [CNT9] key=abc"))
+    with pytest.raises(WriteFailed) as exc:
+        write(b)
+    assert "SECRET" not in str(exc.value) and exc.value.code == "RuntimeError"
+
+
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize(
+    "error", [WriteFailed("STC2"), ValueError("v"), TypeError("t")]
+)
+def test_write_errors_already_code_only_or_caller_input_pass_through(write, error):
+    b = backend(None)
+    b._repo = _Repo(error)
+    with pytest.raises(type(error)) as exc:
+        write(b)
+    assert exc.value is error

@@ -122,3 +122,79 @@ def test_neighbours_never_returns_a_soft_retracted_note(seeded):
     assert "n_d" not in {
         n.note_id for n in seeded.neighbours(vec(3), limit=10, floor=0.1)
     }
+
+
+def test_list_notes_has_every_status(seeded):
+    got = {n.note_id: n.status for n in seeded.list_notes()}
+    assert got == {
+        "n_a": "live",
+        "n_b": "candidate",
+        "n_c": "rejected",
+        "n_d": "retracted",
+        "n_e": "superseded",
+        "n_f": "live",
+    }
+    one = next(n for n in seeded.list_notes() if n.note_id == "n_a")
+    assert (one.kind, one.content, one.valid_from) == (
+        "project_fact",
+        "content of n_a",
+        T,
+    )
+
+
+def test_list_notes_pending_only_is_exactly_the_candidates(seeded):
+    assert [n.note_id for n in seeded.list_notes(pending_only=True)] == ["n_b"]
+    assert seeded.pending_count() == 1
+
+
+def test_note_record_shows_review_retraction_supersession_links_and_derivations(
+    seeded,
+):
+    rejected = seeded.note_record("n_c")
+    assert rejected.review[:2] == ("rejected", "cli:cell")
+    assert rejected.review[2].tzinfo is not None and rejected.retraction is None
+    gone = seeded.note_record("n_d")
+    assert gone.summary.status == "retracted"
+    assert gone.retraction[0] == "mirror:s1"
+    assert gone.retraction[2] == "memory.md remove"
+    assert gone.content_hash and gone.origin == "extraction"
+    assert seeded.note_record("n_f").supersedes == ("n_e",)
+    assert seeded.note_record("n_e").superseded_by == ("n_f",)
+    assert seeded.note_record("n_e").summary.status == "superseded"
+    a = seeded.note_record("n_a")
+    assert a.links == (
+        ("supports", "n_b"),
+    )  # supersession labels and self never appear
+    assert a.derivations == (("s1", "user", "extract_v1"),)
+    assert seeded.note_record("n_b").links == (("supports", "n_a"),)
+    assert a.recorded_at.tzinfo is not None
+    assert seeded.note_record("n_000000000000") is None
+
+
+def test_status_counts(seeded):
+    c = seeded.status_counts()
+    assert c.notes == {"project_fact": 4, "user_preference": 2}
+    assert (c.live, c.pending, c.rejected, c.retracted, c.superseded) == (2, 1, 1, 1, 1)
+    assert c.batches == {"done": 1, "pending": 1}
+
+
+def test_backend_write_pass_throughs(seeded, secret_filter):
+    assert seeded.record_review("n_b", Decision.ACCEPTED, decided_by="cli:cell")
+    assert seeded.pending_count() == 0
+    assert seeded.note_record("n_b").summary.status == "live"
+    assert seeded.mark_batch(
+        "xb-3", "s1", state=ExtractionState.FAILED, attempts=5, version="extract_v1"
+    )
+    assert seeded.batch_state("xb-3") == BatchState(ExtractionState.FAILED, 5)
+    assert seeded.retract(
+        "n_a", retracted_by="cli:cell", reason=secret_filter.clean("no")
+    )
+    assert seeded.note_record("n_a").summary.status == "retracted"
+    plan = CommitPlan(
+        origin=Origin.EXTRACTION,
+        at=T,
+        batch=BatchMark("xb-3", "s1", "extract_v1", ("k4",), attempts=6),
+    )
+    assert seeded.commit(plan) and not seeded.commit(plan)
+    assert seeded.covered_keys("s1") >= {"k4"}
+    assert seeded.status_counts().batches == {"done": 2, "pending": 1}

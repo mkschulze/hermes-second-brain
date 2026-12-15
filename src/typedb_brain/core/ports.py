@@ -23,6 +23,44 @@ class NoteDetails:
     link_count: int
 
 
+@dataclass(frozen=True)
+class NoteSummary:
+    note_id: str
+    kind: str
+    status: str  # live | candidate | rejected | retracted | superseded
+    valid_from: datetime
+    content: str
+
+
+@dataclass(frozen=True)
+class NoteRecord:
+    """Everything `brain notes show` prints about one note (REVW-04)."""
+
+    summary: NoteSummary
+    origin: str
+    recorded_at: datetime
+    content_hash: str
+    review: tuple[str, str, datetime] | None  # decision, decided_by, decided_at
+    retraction: tuple[str, datetime, str | None] | None  # retracted_by, at, reason
+    supersedes: tuple[str, ...]
+    superseded_by: tuple[str, ...]
+    links: tuple[tuple[str, str], ...]  # (link kind, other note id)
+    derivations: tuple[
+        tuple[str, str | None, str | None], ...
+    ]  # (session id, evidence_role, extraction_version)
+
+
+@dataclass(frozen=True)
+class StatusCounts:
+    notes: dict[str, int]  # per kind
+    live: int
+    pending: int
+    rejected: int
+    retracted: int
+    superseded: int
+    batches: dict[str, int]  # per extraction state
+
+
 class Embedder(Protocol):
     model_id: str
     dim: int

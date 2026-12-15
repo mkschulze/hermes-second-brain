@@ -432,3 +432,49 @@ SESSION_COVERAGE = (
     'batch_session (session: $x, batch: $y); $y isa extraction_batch, has extraction_state "done", '
     "has message_key $k; select $s, $k;"
 )
+
+# every note with its concrete kind; content and dates come from NOTE_DETAILS (list, status counts)
+ALL_NOTES = "match $n isa! $t, has note_id $i; $t sub note; select $i, $t;"
+NOTE_RECORD = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i, has recorded_at $ra, has origin $o, has content_hash $h; "
+    "select $i, $ra, $o, $h;"
+)
+REVIEW_OF = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; "
+    "$r isa review, links (note: $n), has decision $d, has decided_by $by, has decided_at $da; "
+    "select $i, $d, $by, $da;"
+)
+RETRACTION_OF = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; "
+    "$r isa retraction, links (note: $n), has retracted_by $by, has retracted_at $at; "
+    "try { $r has retraction_reason $re; }; select $i, $by, $at, $re;"
+)
+# newer/older, never source/target (INF11)
+SUPERSEDES_OF = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; supersession (newer: $n, older: $o); "
+    "$o has note_id $j; select $i, $j;"
+)
+SUPERSEDED_BY_OF = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; supersession (older: $n, newer: $m); "
+    "$m has note_id $j; select $i, $j;"
+)
+# any note_link kind, either direction; policy-free (show, not recall); supersession dropped in Python
+NOTE_LINKS = (
+    "given $i: string; "
+    "match $a isa note, has note_id == $i; $l isa! $lt, links ($a, $b); $lt sub note_link; "
+    "$b isa note, has note_id $j; select $i, $j, $lt;"
+)
+# shortcut: session-sourced derivations only; episode-sourced ones from Phase 3 fixtures are not shown
+DERIVATIONS_OF = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; $d isa derivation, links (source: $s, note: $n); "
+    "$s isa session, has session_id $sid; "
+    "try { $d has evidence_role $er; }; try { $d has extraction_version $ev; }; "
+    "select $i, $sid, $er, $ev;"
+)
+BATCH_STATES = "match $x isa extraction_batch, has batch_key $b, has extraction_state $st; select $b, $st;"
