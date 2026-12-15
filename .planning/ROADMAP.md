@@ -129,7 +129,22 @@ Plans:
   3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
   4. When TypeDB is stopped or the embedder is slow, turns continue with no recall, no exception and no added latency. The circuit breaker opens, and recall resumes once the service is back.
   5. Cron and subagent sessions can recall but never write. Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
-**Plans**: TBD
+**Plans**: 6 plans
+
+Plans:
+**Wave 1**
+- [ ] 04-01-PLAN.md — Harness and packaging: ruamel.yaml (legitimacy checkpoint), `.hermes-ref` at 750c82d via scripts/hermes-ref-up, `plugin.yaml` + `register(ctx)`, Hermes' real loader loads the plugin from a scratch home, `is_available()` from `memory.project` and credentials (no network), `memory.project` round-trip test
+- [ ] 04-02-PLAN.md — Hermes-free core: inert recall renderer and host-parity fence stripper, circuit breaker, per-note status, Backend (open existing project only, recall, add_episode, reconnect after outage)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04-03-PLAN.md — Read path: prefetch through the real MemoryManager with 1.5 s deadline, in-flight guard, breaker, per-session de-dup, notices; warm-up thread with primary-only model download; sanitizer parity against Hermes
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 04-04-PLAN.md — Write path: fence strip + secret filter with rolling tail, bounded queue, primary-only writer thread, outage retry, bounded shutdown; Hermes contract gate (ABC, **kwargs, no module state, instance claim)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 04-05-PLAN.md — E2E tier: real AIAgent + fixture LLM; recall in the last user message, fence-free episode, cron/subagent read-only, memory off without memory.project, TypeDB outage via TCP forwarder
+- [ ] 04-06-PLAN.md — Install rehearsal (file:// at HEAD SHA, PM deps, validate, load on v1.0.2 and on v1.0.3 without reinstall), advisory contract runs on v1.0.3/main, README and layout docs
 **Research**: Needed (`--research-phase`). Topics: packaging route (directory plugin vs entry point) on a scratch `HERMES_HOME`, dependency resolution in Hermes' venv (anthropic 0.125 vs 2.x), local-path install, and whether `memory.project` survives Hermes config rewrites (fallback: sidecar JSON).
 
 ### Phase 5: Extraction & Review
