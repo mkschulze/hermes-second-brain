@@ -65,7 +65,15 @@ def short_id(note_id: str) -> str:
     return hashlib.sha256(note_id.encode()).hexdigest()[:8]
 
 
-def render_recall(notes: Sequence[RecalledNote]) -> str:
+def pending_nudge(count: int, slug: str) -> str:
+    """The one line that tells the user candidates wait for review (D-20, R-6)."""
+    return (
+        f"[review] {int(count)} candidate notes wait for review and are not recalled until accepted; "
+        f"list them with memory_review_list or run: brain review {slug}"
+    )
+
+
+def render_recall(notes: Sequence[RecalledNote], *, nudge: str = "") -> str:
     lines = []
     for n in notes:
         text = inert_line(n.content)
@@ -74,4 +82,6 @@ def render_recall(notes: Sequence[RecalledNote]) -> str:
             lines.append(
                 f"- [{n.kind} | {day} | {n.status} | #{short_id(n.note_id)}] {text}"
             )
+    if lines and nudge:
+        lines.append(f"- {inert_line(nudge)}")
     return HEADER + "\n" + "\n".join(lines) if lines else ""
