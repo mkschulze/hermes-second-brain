@@ -32,7 +32,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
 
 **Plugin (Hermes MemoryProvider)**
-- [ ] Plugin under `plugins/memory/typedb_brain/` (thin wrapper over the `src/typedb_brain/` package, Phase 4) implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
+- [ ] Plugin directory `src/typedb_brain/` (the package itself, installed to `$HERMES_HOME/plugins/typedb_brain/`, Phase 4) implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
 - [ ] `prefetch(query)`: hybrid recall — cosine similarity search + concept keyword match + 1–2 hop graph expansion; drops superseded notes and unapproved candidates; ranks by similarity, recency, link count, staleness; cut to ~2–4k chars
 - [ ] `sync_turn`: secret filter first, then store raw turn as `episode`; never blocks the agent loop (`spawn_context_thread`)
 - [ ] `on_pre_compress` / `on_session_end`: LLM extraction of notes, concepts, links, with dedup before writing (exact normalised match, then near-match → link to existing note)
