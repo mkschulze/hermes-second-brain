@@ -1,13 +1,20 @@
 """Contract tier: the pinned Hermes checkout on sys.path, and a scratch HOME so nothing touches ~/.hermes."""
 
+import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import types
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fake_embedder import FakeEmbedder
 from hermes_ref import pinned_commit, ref_dir
+
+from .fakes import ENV, N1, N2, SLUG, UNSET, FakeBackend, backend_factory, join_warmup
 
 _SRC = Path(__file__).resolve().parents[2] / "src" / "typedb_brain"
 
@@ -65,3 +72,73 @@ def plugin_home(scratch_home):
     plugins.mkdir()
     (plugins / "typedb_brain").symlink_to(_SRC)
     return scratch_home
+
+
+@pytest.fixture
+def make(hermes_src, scratch_home, monkeypatch):
+    """build(...) -> a provider wired to fakes and registered with a real MemoryManager."""
+    cleanup = []
+
+    def build(
+        *,
+        notes=(N1, N2),
+        ctx="primary",
+        available=True,
+        notices=True,
+        initialize=True,
+        manager=True,
+        **kw,
+    ):
+        from agent.memory_manager import MemoryManager
+
+        from typedb_brain.hermes_plugin import TypeDBBrainProvider
+
+        (scratch_home / "config.yaml").write_text(
+            json.dumps({"memory": {"provider": "typedb_brain", "project": SLUG}})
+        )
+        for k, v in ENV.items():
+            monkeypatch.setenv(k, v)
+        h = SimpleNamespace(
+            fake=FakeBackend(notes),
+            available=available,
+            embedder_calls=[],
+            notices=[],
+            home=scratch_home,
+        )
+        h.factory = backend_factory(h.fake)
+
+        def make_embedder(config, model_dir):
+            h.embedder_calls.append((config, model_dir))
+            return FakeEmbedder(config, ready=h.available)
+
+        h.provider = TypeDBBrainProvider(
+            open_backend=h.factory, make_embedder=make_embedder, **kw
+        )
+        h.manager = MemoryManager() if manager else None
+        h.init_kwargs = {"platform": "cli", "hermes_home": str(scratch_home)}
+        if ctx is not UNSET:
+            h.init_kwargs["agent_context"] = ctx
+        if notices:
+            h.init_kwargs["notice_callback"] = h.notices.append
+        if initialize:
+            if manager:
+                h.manager.add_provider(h.provider)
+                h.manager.initialize_all(session_id="s1", **h.init_kwargs)
+            else:
+                h.provider.initialize("s1", **h.init_kwargs)
+            join_warmup()
+        cleanup.append(h)
+        return h
+
+    yield build
+    for h in cleanup:
+        if h.fake.hang is not None:
+            h.fake.hang.set()
+        if h.fake.store_block is not None:
+            h.fake.store_block.set()
+        h.provider.shutdown()
+    join_warmup()
+    deadline = time.monotonic() + 3
+    while any(t.name == "typedb-brain-recall" for t in threading.enumerate()):
+        assert time.monotonic() < deadline, "recall thread leaked"
+        time.sleep(0.01)
