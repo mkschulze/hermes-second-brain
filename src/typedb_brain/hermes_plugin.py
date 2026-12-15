@@ -203,7 +203,7 @@ class _Refuse(Exception):
 class _ToolState:
     """What the tools remember about one session: ids shown, the last review list, recent user turns."""
 
-    __slots__ = ("listed", "listed_at", "seen", "turns")
+    __slots__ = ("listed", "listed_at", "seen", "turns", "used")
 
     def __init__(self) -> None:
         self.seen: dict[str, str] = {}  # short id -> note id
@@ -211,7 +211,11 @@ class _ToolState:
             set()
         )  # note ids of the last memory_review_list, until decided
         self.listed_at = -1  # the turn counter when it was made
-        self.turns: deque[str] = deque(maxlen=_USER_TURNS)
+        self.turns: deque[tuple[int, str]] = deque(
+            maxlen=_USER_TURNS
+        )  # (turn number, text)
+        # (turn number, note id) pairs a user reply has already authorised: one reply, one decision per id
+        self.used: set[tuple[int, str]] = set()
 
     def see(self, note_ids) -> None:
         for nid in note_ids:
@@ -867,7 +871,9 @@ class TypeDBBrainProvider(MemoryProvider):
             return
         try:
             self._turn += 1
-            self._session_tools().turns.append(strip_fences(message)[:4000])
+            self._session_tools().turns.append(
+                (self._turn, strip_fences(message)[:4000])
+            )
         except Exception as e:  # noqa: BLE001 - a hook never raises into the host
             log.warning("typedb_brain turn hook failed code=%s", error_code(e))
 
@@ -980,7 +986,7 @@ class TypeDBBrainProvider(MemoryProvider):
         if self._read(known):
             return {"ok": True, "status": "already known"}
         st, note_id = self._session_tools(), ids[kind]
-        backed = supported_by(clean, tuple(st.turns))
+        backed = supported_by(clean, tuple(t for _, t in st.turns))
         sid, at = self._session_key(self._session_id), datetime.now(UTC)
         plan = CommitPlan(
             Origin.AGENT_TOOL,
@@ -1018,6 +1024,7 @@ class TypeDBBrainProvider(MemoryProvider):
         st = self._session_tools()
         st.see(n.note_id for n in shown)
         st.listed, st.listed_at = {n.note_id for n in shown}, self._turn
+        st.used.clear()
         out = {
             "ok": True,
             "count": len(shown),
@@ -1039,14 +1046,15 @@ class TypeDBBrainProvider(MemoryProvider):
         note_id, st = self._resolve_id(args.get("id")), self._session_tools()
         if note_id not in st.listed:
             raise _Refuse("not a listed candidate: call memory_review_list first")
-        if self._turn <= st.listed_at:
+        # the user's own latest reply, made after the list, must name this note and not say the opposite
+        # (D-04, SAFE-04): a later unrelated turn, a stale reply, or an instruction injected into the
+        # agent's context is not intent. One reply authorises each named id once.
+        turn_no, reply = st.turns[-1] if st.turns else (-1, "")
+        if turn_no <= st.listed_at:
             raise _Refuse(
                 "the user must reply to the list first: ask them, then call again after their next message"
             )
-        # the user's own latest reply must name this note and not say the opposite (D-04, SAFE-04): a later
-        # unrelated turn, or an instruction injected into the agent's context, is not intent
-        reply = st.turns[-1] if st.turns else ""
-        if not names_decision(
+        if (turn_no, note_id) in st.used or not names_decision(
             reply, short_id(note_id), accept=decision is Decision.ACCEPTED
         ):
             raise _Refuse(
@@ -1066,6 +1074,7 @@ class TypeDBBrainProvider(MemoryProvider):
 
         self._queue_write("review", write)
         st.listed.discard(note_id)
+        st.used.add((turn_no, note_id))
         return {"ok": True, "queued": True, "decision": decision.value}
 
     def _memory_review_accept(self, args) -> dict:

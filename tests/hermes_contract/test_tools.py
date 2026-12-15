@@ -399,6 +399,45 @@ def test_a_reply_that_names_the_other_decision_does_not_decide(make):
     assert call(h, "memory_review_reject", id=idb)["decision"] == "rejected"
 
 
+def test_a_reply_made_before_the_list_is_refused(make):
+    h = make()
+    (nid, ida), _ = candidates(h)
+    h.manager.on_turn_start(
+        1, f"{ida} annehmen"
+    )  # said before the agent listed anything
+    call(h, "memory_review_list")
+    assert "user must reply" in call(h, "memory_review_accept", id=ida)["error"]
+    time.sleep(0.05)
+    assert nid not in h.fake.graph.decisions and not commits(h)
+
+
+def test_one_reply_authorises_an_id_once(make):
+    h = make()
+    (nid, ida), _ = candidates(h)
+    h.manager.on_turn_start(1, "list")
+    call(h, "memory_review_list")
+    h.manager.on_turn_start(2, f"{ida} annehmen")
+    assert call(h, "memory_review_accept", id=ida)["decision"] == "accepted"
+    wait_for(lambda: nid in h.fake.graph.decisions, "the review")
+    # the same reply neither repeats the accept nor flips it
+    assert "error" in call(h, "memory_review_accept", id=ida)
+    assert "error" in call(h, "memory_review_reject", id=ida)
+    assert h.fake.graph.decisions[nid] == {"accepted"}
+
+
+def test_one_reply_naming_two_ids_decides_both(make):
+    h = make()
+    (na, ida), (nb, idb) = candidates(h)
+    h.manager.on_turn_start(1, "list")
+    call(h, "memory_review_list")
+    h.manager.on_turn_start(2, f"{ida} {idb} annehmen")
+    assert call(h, "memory_review_accept", id=ida)["decision"] == "accepted"
+    assert call(h, "memory_review_accept", id=idb)["decision"] == "accepted"
+    wait_for(
+        lambda: na in h.fake.graph.decisions and nb in h.fake.graph.decisions, "both"
+    )
+
+
 def test_an_id_never_listed_cannot_be_decided(make):
     h = make()
     (nid, ida), _ = candidates(h)
