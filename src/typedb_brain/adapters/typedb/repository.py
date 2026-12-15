@@ -9,13 +9,14 @@ import datetime as dtm
 import hashlib
 import logging
 import math
+import re
 import time
-import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from typedb.driver import TransactionType, TypeDBDriverException
 
+from ...core.canon import canon_concept
 from ...core.extraction_model import CommitPlan
 from ...core.identifiers import (
     Decision,
@@ -104,19 +105,37 @@ def _vector(value: object, dim: int) -> list[float]:
     return vec
 
 
-def _canon(text: CleanText) -> str:
-    """Concept names are stored lower-case NFKC and stripped, the form recall searches for (WR-02)."""
-    canon = unicodedata.normalize("NFKC", str(text)).lower().strip()
-    if not canon:
-        raise ValueError("concept name must not be empty")
-    return canon
+def _canonical_name(name: CleanText) -> str:
+    """The clean concept name, which must already be canon_concept form (D-15, AR-04).
+
+    Callers fold first, then filter: a masked name ("[REDACTED]") is not canonical and is refused,
+    so a folded credential can never be stored. The message never echoes the name.
+    """
+    text = str(name)
+    if text != canon_concept(text):
+        raise ValueError(
+            "concept name must be canonical: apply canon_concept before SecretFilter.clean"
+        )
+    return text
 
 
 RETRACTED_CONTENT = "[retracted]"
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def _note_stmt(
-    cfg, note_id, kind, text, valid_from, origin, embedding, external_refs, ra
+    cfg,
+    note_id,
+    kind,
+    text,
+    valid_from,
+    origin,
+    embedding,
+    external_refs,
+    ra,
+    content_hash=None,
 ) -> tuple[str, dict]:
     """Validated query and row of one note insert; add_note and commit share it."""
     note_id = parse_id(note_id)
@@ -126,11 +145,15 @@ def _note_stmt(
     if isinstance(external_refs, str):
         raise TypeError("external_refs must be a sequence of strings")
     refs = sorted({parse_external_ref(r) for r in external_refs})
+    if content_hash is None:
+        content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    elif not isinstance(content_hash, str) or not _SHA256_HEX.fullmatch(content_hash):
+        raise ValueError("content_hash must be 64 lowercase hex characters")
     query = queries.insert_note(kind, None if vec is None else cfg, len(refs))
     row = {
         "i": note_id,
         "c": str(text),
-        "h": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "h": content_hash,
         "vf": vf,
         "ra": ra,
         "o": origin_label,
@@ -239,10 +262,13 @@ class Repository:
         embedding: Sequence[float] | None = None,
         external_refs: Sequence[str] = (),
         recorded_at: dtm.datetime | None = None,
+        content_hash: str | None = None,
     ) -> bool:
         """Insert a note unless note_id exists; True when written.
 
         Notes are immutable afterwards, except retract() (content, embedding; STOR-07) and touch_last_used().
+        content_hash is for JSONL restore only: a retracted note keeps the hash of its original text
+        (D-19, R-2); everywhere else the default is sha256 of the stored text.
         """
         text = ensure_clean(content)
         ra = _utc(recorded_at if recorded_at is not None else self._clock())
@@ -256,6 +282,7 @@ class Repository:
             embedding,
             external_refs,
             ra,
+            content_hash,
         )
         return self._write(lambda q: q(query, [row])) > 0
 
@@ -263,8 +290,8 @@ class Repository:
         return _utc(recorded_at if recorded_at is not None else self._clock())
 
     def add_concept(self, name: str) -> bool:
-        """Insert a concept unless it exists; True when written. The name is folded (_canon)."""
-        row = [{"n": _canon(ensure_clean(name))}]
+        """Insert a concept unless it exists; True when written. The name must be canonical (canon_concept)."""
+        row = [{"n": _canonical_name(ensure_clean(name))}]
 
         def work(q):
             return 0 if q(queries.CONCEPT_EXISTS, row) else q(queries.PUT_CONCEPT, row)
@@ -277,7 +304,7 @@ class Repository:
         False for a replay and for a note that does not exist.
         """
         note_id = parse_id(note_id)
-        name = _canon(ensure_clean(concept_name))
+        name = _canonical_name(ensure_clean(concept_name))
         return self._write(lambda q: _mention_work(q, note_id, name)) > 0
 
     def add_link(
@@ -469,7 +496,8 @@ class Repository:
                 )
             )
             mentions += [
-                (parse_id(n.note_id), _canon(ensure_clean(c))) for c in n.concepts
+                (parse_id(n.note_id), _canonical_name(ensure_clean(c)))
+                for c in n.concepts
             ]
         links = [
             (

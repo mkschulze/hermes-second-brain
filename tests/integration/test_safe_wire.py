@@ -13,6 +13,7 @@ from typedb.driver import TransactionType, TypeDBDriverException
 from typedb_brain.adapters.typedb.connection import open_project
 from typedb_brain.adapters.typedb.errors import WriteFailed
 from typedb_brain.adapters.typedb.repository import Repository, run_write
+from typedb_brain.core.canon import canon_concept
 from typedb_brain.core.identifiers import NoteKind, Origin
 
 from .test_bound_params import PAYLOADS
@@ -100,9 +101,10 @@ def test_hostile_text_round_trips_inertly(n, secret_filter, repo, db):
     [row] = db.read("match $e isa episode, has transcript $t; select $t;")
     assert row["t"].encode("utf-8") == p.encode("utf-8")
     if p.strip():
-        assert repo.add_mention("n1", clean)
+        name = canon_concept(p)  # callers fold first (D-15)
+        assert repo.add_mention("n1", secret_filter.clean(name))
         [row] = db.read("match $c isa concept, has concept_name $n; select $n;")
-        assert row["n"].encode("utf-8") == p.encode("utf-8")
+        assert row["n"].encode("utf-8") == name.encode("utf-8")
     assert db.read('match $n isa note, has note_id "pwn"; select $n;') == []
 
 
@@ -147,10 +149,14 @@ def test_no_corpus_secret_reaches_the_wire_or_storage(spy, secret_filter):
             written.append(chunk)
             assert repo.add_episode(f"w-{name}-{j}", "s1", chunk)
     for i, text in enumerate([t for _, t, _ in SINGLE][:10]):
-        clean = secret_filter.clean(text)
+        clean = secret_filter.clean(canon_concept(text))  # fold, then filter (D-15)
         written.append(clean)
-        # masked texts can coincide, and a replayed mention returns False (IN-06)
-        repo.add_mention("n0", clean)
+        # a masked name is not canonical and is refused (AR-04); masked texts can coincide, and a
+        # replayed mention returns False (IN-06)
+        try:
+            repo.add_mention("n0", clean)
+        except ValueError:
+            assert clean != canon_concept(clean)
 
     assert s.log, "spy recorded nothing"
     query_blob = "\n".join(text for text, _ in s.log)

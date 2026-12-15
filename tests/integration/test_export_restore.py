@@ -28,6 +28,7 @@ from typedb_brain.adapters.typedb.queries import COUNTED_TYPES, SCHEMA_VERSION
 from typedb_brain.adapters.typedb.repository import Repository
 from typedb_brain.adapters.typedb.values import parse_server_datetime
 from typedb_brain.core.boundary import threshold_literal
+from typedb_brain.core.identifiers import EvidenceRole, NoteKind, Origin, SourceKind
 from typedb_brain.core.project import NamePolicy
 
 pytestmark = pytest.mark.integration
@@ -499,3 +500,65 @@ def test_jsonl_restore_compares_against_the_manifest_counts(
 def test_unknown_restore_format_is_refused(driver, target_slug, tmp_path):
     with pytest.raises(ValueError):
         restore_project_db(driver, TEST_NAMING, target_slug, tmp_path, fmt="zip")
+
+
+@pytest.mark.parametrize("fmt", [[], ["--format", "jsonl"]], ids=["native", "jsonl"])
+def test_retracted_note_and_evidence_role_survive_restore(
+    driver, settings, repo, db, project_slug, target_slug, secret_filter, tmp_path, fmt
+):
+    original = secret_filter.clean("original text before the retraction")
+    at = dtm.datetime(2026, 12, 14, 9, 0, tzinfo=dtm.UTC)
+    repo.add_session("s1", recorded_at=at)
+    repo.add_note(
+        "r1",
+        NoteKind.PROJECT_FACT,
+        original,
+        valid_from=at,
+        origin=Origin.USER,
+        embedding=QUERY_VECTOR,
+        recorded_at=at,
+    )
+    repo.add_derivation(
+        "r1",
+        source_kind=SourceKind.SESSION,
+        source_id="s1",
+        evidence_role=EvidenceRole.USER,
+    )
+    assert repo.retract("r1", retracted_by="u1", reason=secret_filter.clean("wrong"))
+    src = export_of(settings, project_slug, tmp_path)
+    assert run(settings, "restore", target_slug, "--from", str(src), *fmt) == 0
+    assert counts_of(driver, target_slug) == counts_of(driver, project_slug)
+    got = Scratch(driver, TEST_NAMING.db_name(target_slug))
+    [row] = got.read(
+        "match $n isa note, has note_id 'r1', has content $c, has content_hash $h; select $c,$h;"
+    )
+    assert row["c"] == "[retracted]"
+    assert row["h"] == hashlib.sha256(original.encode("utf-8")).hexdigest()
+    assert got.read(
+        "match $n isa note, has note_id 'r1'; not { $n has embedding $e; }; select $n;"
+    )
+    assert (
+        len(
+            got.read(
+                "match $r isa retraction, links (note: $n); $n has note_id 'r1'; select $r;"
+            )
+        )
+        == 1
+    )
+    [row] = got.read(
+        "match $d isa derivation, has evidence_role $e, links (note: $n); "
+        "$n has note_id 'r1'; select $e;"
+    )
+    assert row["e"] == "user"
+    # the retraction still blocks resurrection: the id exists, so a re-add writes nothing
+    restored = Repository(
+        driver, open_project(driver, TEST_NAMING, target_slug, embedding=TEST_EMBEDDING)
+    )
+    assert not restored.add_note(
+        "r1",
+        NoteKind.PROJECT_FACT,
+        original,
+        valid_from=at,
+        origin=Origin.USER,
+        recorded_at=at,
+    )
