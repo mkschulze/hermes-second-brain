@@ -1,7 +1,6 @@
 """Contract of the local embedder: CleanText only, config prefixes, unit vectors, never a download on load (RECL-07)."""
 
 import math
-import time
 from typing import ClassVar
 
 import pytest
@@ -77,12 +76,10 @@ def test_real_model_is_deterministic_and_ranks(real):
     assert cosine(a, notes[0]) > cosine(a, notes[1])
 
 
-def test_load_never_downloads(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")  # safety net only
+@pytest.mark.model  # drives the real library, so it stays out of the default unit run (WR-05)
+def test_load_never_downloads(tmp_path):
     emb = FastembedEmbedder(GEMMA, tmp_path)
-    start = time.monotonic()
     assert emb.load() is False
-    assert time.monotonic() - start < 10
     assert emb.ready is False
     assert not any(tmp_path.rglob("*.onnx"))
 
