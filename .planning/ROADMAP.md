@@ -161,7 +161,7 @@ Plans:
   3. New `user_preference` and `architectural_rule` notes are not recalled until the user accepts them. Review works in chat through agent review tools and on the CLI through `brain review`, on the same backend, and each decision records who made it and when. `project_fact` and `learned_workflow` notes are recalled at once.
   4. The agent can call `memory_recall`, `memory_link` and `memory_remember`. A note created with `memory_remember` is live without review. Writes to Hermes' built-in MEMORY.md appear in the graph, and removals there become retractions.
   5. User can list, show, edit (as a supersession) and retract notes via the CLI, and `brain status` shows the pending count. A retracted note has its content and vector redacted, keeps its node, links and history, and leaves recall.
-**Plans**: 4/10 plans executed
+**Plans**: 7/10 plans executed
 
 Plans:
 **Wave 1**
@@ -171,9 +171,9 @@ Plans:
 - [x] 05-04-PLAN.md — Reconcile core and mini-eval: deterministic ids, T_dup/T_rel bands with number/date/negation guard, index-only reconcile prompt, supersede gates; judged DE+EN synthetic pairs with recorded responses; thresholds calibrated with the local embedder
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 05-05-PLAN.md — Read side and Backend facade: GraphPort reads (coverage, ids, origins, dedup neighbours, batch state), list/show/status/pending reads, write pass-throughs, "unverified" workflow status
-- [ ] 05-06-PLAN.md — Extraction pipeline and worker: window -> CommitPlan (dedup, one reconcile call, gated supersessions), MEMORY.md mirror mapping, attempts/pending/failed lifecycle through the single writer
-- [ ] 05-10-PLAN.md — AR-04 closed at the write boundary (repository refuses non-canonical concept names, callers fold first) and lossless JSONL export/restore of retracted notes and evidence roles
+- [x] 05-05-PLAN.md — Read side and Backend facade: GraphPort reads (coverage, ids, origins, dedup neighbours, batch state), list/show/status/pending reads, write pass-throughs, "unverified" workflow status
+- [x] 05-06-PLAN.md — Extraction pipeline and worker: window -> CommitPlan (dedup, one reconcile call, gated supersessions), MEMORY.md mirror mapping, attempts/pending/failed lifecycle through the single writer
+- [x] 05-10-PLAN.md — AR-04 closed at the write boundary (repository refuses non-canonical concept names, callers fold first) and lossless JSONL export/restore of retracted notes and evidence roles
 
 **Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 05-07-PLAN.md — Plugin wiring: on_session_end, on_pre_compress, periodic sync_turn windows, on_memory_write mirror, extraction thread, labelled writer items, memory.extraction switch; contract tier and E2E (real AIAgent, fixture LLM)
@@ -207,5 +207,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
-| 5. Extraction & Review | 4/10 | In Progress | - |
+| 5. Extraction & Review | 7/10 | In Progress | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
