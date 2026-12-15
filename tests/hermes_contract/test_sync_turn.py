@@ -10,7 +10,7 @@ from datetime import UTC
 import pytest
 from secret_corpus import ANT, SPLIT_WINDOWS, leaked
 
-from typedb_brain.adapters.typedb.errors import ProjectMissing, WriteFailed
+from typedb_brain.adapters.typedb.errors import ProjectMissing, ReadFailed, WriteFailed
 
 from .fakes import UNSET
 
@@ -241,7 +241,7 @@ def test_shutdown_is_bounded_with_a_store_that_never_returns(make, caplog):
         h.provider.shutdown()
     assert time.perf_counter() - start < 2.5
     assert h.fake.closed >= 1
-    assert "1 turns not stored at shutdown" in caplog.text
+    assert "dropped=0 refused=0 unstored=1" in caplog.text
     assert "secret-looking-text" not in caplog.text
 
 
@@ -262,3 +262,66 @@ def test_a_session_reset_clears_the_tail_and_rebinds_the_session(make):
     assert h.provider._tail == ""
     h.provider.sync_turn("three", "four")
     assert [e[1] for e in stored(h, 2)] == ["s1", "s2"]
+
+
+def test_shutdown_makes_one_last_attempt_at_a_turn_waiting_out_a_retry(make):
+    h = make(manager=False, retry_max_s=30.0)
+    h.fake.store_fail_n = 1
+    h.provider.sync_turn("u", "a")
+    wait_for(
+        lambda: h.fake.store_fail_n == 0
+    )  # the first attempt failed; the writer now waits 0.5 s
+    h.provider.shutdown()
+    assert len(h.fake.episodes) == 1
+
+
+def test_shutdown_with_typedb_down_is_bounded_logs_counts_and_leaks_nothing(
+    make, caplog
+):
+    h = make(manager=False, retry_max_s=30.0)
+    h.factory.open_exc = ReadFailed("CONN")
+    h.provider.sync_turn("secret-looking-text", "reply")
+    wait_for(lambda: h.factory.opens >= 3)  # the warm-up, then the writer's first try
+    with caplog.at_level(logging.WARNING):
+        start = time.perf_counter()
+        h.provider.shutdown()
+    assert time.perf_counter() - start < 3.6
+    assert "dropped=0 refused=0 unstored=1" in caplog.text
+    assert "secret-looking-text" not in caplog.text and "127.0.0.1" not in caplog.text
+    assert not h.provider._writer.is_alive()
+    h.factory.open_exc = None
+    opens = h.factory.opens
+    time.sleep(0.2)
+    assert h.factory.opens == opens and h.fake.episodes == []
+
+
+def test_a_writer_that_outlives_shutdown_never_reopens_a_backend(make):
+    h = make(manager=False)
+    h.fake.store_block = threading.Event()
+    h.provider.sync_turn("u", "a")
+    wait_for(lambda: h.provider._queue.empty())
+    h.provider.shutdown()  # the writer is stuck in the store: shutdown gives up on it
+    assert all(x.is_closed for x in h.factory.handles)
+    opens = h.factory.opens
+    h.fake.store_block.set()  # the call returns on a closed connection and the writer retries
+    h.provider._writer.join(5)
+    assert not h.provider._writer.is_alive()
+    assert h.factory.opens == opens
+
+
+def test_dropped_turns_are_logged_with_counts_only_and_noticed_once(make, caplog):
+    h = make(manager=False, queue_max=1)
+    h.fake.store_block = threading.Event()  # never released
+    with caplog.at_level(logging.WARNING):
+        for i in range(12):
+            h.provider.sync_turn(f"text-{i}", "a")
+    dropped = h.provider.dropped
+    assert dropped >= 8
+    lines = [
+        r.getMessage() for r in caplog.records if "reason=queue_full" in r.getMessage()
+    ]
+    assert len(lines) == dropped.bit_length()  # the 1st, 2nd, 4th, 8th ...
+    assert all("text-" not in line for line in lines)
+    assert [n.key for n in h.notices if n.key == "typedb_brain.dropped"] == [
+        "typedb_brain.dropped"
+    ]

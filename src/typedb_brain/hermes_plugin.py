@@ -4,6 +4,7 @@ import hashlib
 import logging
 import queue
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -46,8 +47,13 @@ _RETRY_FIRST_S = 0.5  # the writer's first retry delay; it doubles up to retry_m
 _MAX_POISON_ATTEMPTS = (
     5  # a deterministic write failure is dropped after this many tries (WR-03)
 )
+_FINAL_DRAIN_S = (
+    1.5  # shutdown: one last best-effort attempt at queued turns, within this budget
+)
+_JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
+_DROPPED = "typedb_brain.dropped"
 _MODEL, _MODEL_FAILED = "typedb_brain.model", "typedb_brain.model_failed"
 _DOWN_TEXT = (
     "typedb_brain: memory recall paused, TypeDB or the embedding model is not "
@@ -125,8 +131,10 @@ class TypeDBBrainProvider(MemoryProvider):
         self._queue: queue.Queue = queue.Queue(maxsize=queue_max)
         self._writer = None
         self._stop = threading.Event()
+        self._final_by = 0.0  # monotonic time at which the writer stops its final drain
+        self._counts_lock = threading.Lock()  # dropped, refused and _noticed
         self._tail = ""
-        self.dropped = 0  # turns lost: queue full or malformed (D-12)
+        self.dropped = 0  # turns lost: queue full, malformed or a failing write (D-12)
         self.refused = 0  # turns the secret filter refused (D-11, fail closed)
 
     @property
@@ -244,9 +252,12 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _post_notice(self, key: str, text: str) -> None:
         """At most once per degradation episode; fixed texts only (no query, address, password, exception)."""
-        if self._notice is None or key in self._noticed:
+        if self._notice is None:
             return
-        self._noticed.add(key)
+        with self._counts_lock:
+            if key in self._noticed:
+                return
+            self._noticed.add(key)
         try:
             from agent.credits_tracker import AgentNotice
 
@@ -284,7 +295,8 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _recovered(self) -> None:
         self._breaker.ok()
-        self._noticed.difference_update((_DOWN, _PROJECT))
+        with self._counts_lock:
+            self._noticed.difference_update((_DOWN, _PROJECT))
 
     # -- warm-up -------------------------------------------------------------------------------
 
@@ -483,7 +495,7 @@ class TypeDBBrainProvider(MemoryProvider):
             )  # the tail part is never stored
             clean = self._filter.clean(f"user: {cu}\n\nassistant: {ca}")
         except FilterRefused:
-            self.refused += 1
+            self._count("refused", "filter")
             return
         item = (
             "ep-" + uuid.uuid4().hex,
@@ -494,10 +506,34 @@ class TypeDBBrainProvider(MemoryProvider):
         try:
             self._queue.put_nowait(item)
         except queue.Full:
-            self.dropped += 1
+            self._count("dropped", "queue_full")
+            self._post_notice(
+                _DROPPED,
+                "typedb_brain: turns are being dropped, not stored: the write queue is full "
+                "because TypeDB is unreachable or too slow",
+            )
 
     def _drain(self) -> None:
         """The single writer: FIFO, retries each turn through outages, never raises."""
+        try:
+            self._write_loop()
+        finally:  # the writer opened its own Backend, so it closes it
+            with self._backend_lock:
+                backend = self._backends.pop("write", None)
+            if backend is not None:
+                backend.close()
+
+    def _pause(self, delay: float) -> bool:
+        """Wait before a retry; True when the writer must give up (shutdown and its final drain is over)."""
+        if not self._stop.is_set() and not self._stop.wait(delay):
+            return False
+        # shutting down: no long waits, but keep trying until the budget set by shutdown() is spent
+        if time.monotonic() >= self._final_by:
+            return True
+        time.sleep(min(delay, 0.1))
+        return False
+
+    def _write_loop(self) -> None:
         delay = min(_RETRY_FIRST_S, self._retry_max_s)
         while True:
             try:
@@ -523,7 +559,7 @@ class TypeDBBrainProvider(MemoryProvider):
                     ValueError,
                 ) as e:  # a malformed turn must not block the queue
                     log.warning("typedb_brain turn dropped code=%s", type(e).__name__)
-                    self.dropped += 1
+                    self._count("dropped", "malformed")
                     break
                 except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
                     self._backend_error(error_code(e), type(e), "write", backend)
@@ -538,15 +574,25 @@ class TypeDBBrainProvider(MemoryProvider):
                                 error_code(e),
                                 poison,
                             )
-                            self.dropped += 1
+                            self._count("dropped", "write_failed")
                             break
-                    if self._stop.is_set() or self._stop.wait(delay):
+                    if self._pause(delay):
                         return  # the turn stays counted as unstored
                     delay = min(delay * 2, self._retry_max_s)
             self._queue.task_done()
 
+    def _count(self, which: str, why: str) -> None:
+        """Count a lost turn and log (never the text) on the 1st, 2nd, 4th, 8th ... occurrence."""
+        with self._counts_lock:
+            n = getattr(self, which) + 1
+            setattr(self, which, n)
+        if n & (n - 1) == 0:
+            log.warning("typedb_brain turns %s reason=%s total=%d", which, why, n)
+
     def shutdown(self) -> None:
-        self._stop.set()  # first: a writer waiting out a cool-off stops retrying
+        # the writer makes one last attempt at what is queued, until this budget is spent (WR-01)
+        self._final_by = time.monotonic() + _FINAL_DRAIN_S
+        self._stop.set()
         sentinel = 1
         try:
             self._queue.put_nowait(None)
@@ -555,14 +601,19 @@ class TypeDBBrainProvider(MemoryProvider):
                 0  # the writer ends on its own once the queue is empty and _stop is set
             )
         if self._writer is not None:
-            self._writer.join(timeout=2.0)
+            self._writer.join(timeout=_JOIN_S)
         with self._backend_lock:
-            self._closed = True
+            self._closed = True  # a late thread can no longer open a Backend
             backends = list(self._backends.values())
             self._backends.clear()
         for backend in backends:
             backend.close()
         # the sentinel is done only once every turn before it is, so a pending one means turns remain
         unstored = max(0, self._queue.unfinished_tasks - sentinel)
-        if self._writer is not None and unstored > 0:
-            log.warning("typedb_brain: %d turns not stored at shutdown", unstored)
+        if self._writer is not None and (unstored or self.dropped or self.refused):
+            log.warning(
+                "typedb_brain shutdown dropped=%d refused=%d unstored=%d",
+                self.dropped,
+                self.refused,
+                unstored,
+            )
