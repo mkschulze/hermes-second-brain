@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 4
-current_phase_name: Hermes Plugin Read Path
-status: executing
-stopped_at: context exhaustion at 75% (2026-12-15)
-last_updated: "2026-12-15T09:19:43.199Z"
+current_phase: 05
+current_phase_name: Extraction & Review
+status: planning
+stopped_at: Phase 4 complete, ready to plan Phase 05
+last_updated: "2026-12-15T16:16:29.268Z"
 last_activity: 2026-12-15
-last_activity_desc: Phase 4 execution started
-state_head: 414c43cedcecaa0cd484fef177b8aa4348cf49be
+last_activity_desc: Phase 4 complete, transitioned to Phase 05
+state_head: 88f2229d1255fccea795ec5c69b8fc5fe4cc68d2
 progress:
   total_phases: 6
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 31
-  completed_plans: 23
-  percent: 50
+  completed_plans: 31
+  percent: 67
 ---
 
 # Project State
@@ -25,21 +25,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-13)
 
 **Core value:** Before every model call, Hermes gets the right prior knowledge for the current project. That knowledge is current and approved, never leaks from another project, and never contains a secret.
-**Current focus:** Phase 4 — Hermes Plugin Read Path
+**Current focus:** Phase 5 — Extraction & Review
 
 ## Current Position
 
-Phase: 4 (Hermes Plugin Read Path) — EXECUTING
-Plan: 1 of 8
-Status: Executing Phase 4
-Last activity: 2026-12-15 — Phase 4 execution started
+Phase: 05 — Extraction & Review
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-15 — Phase 4 complete, transitioned to Phase 05
 
-Progress: [█████░░░░░] 50%
+Progress: [███████░░░] 67%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 23
+- Total plans completed: 31
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -50,6 +50,7 @@ Progress: [█████░░░░░] 50%
 | 1 | 4 | - | - |
 | 2 | 6 | - | - |
 | 3 | 13 | - | - |
+| 4 | 8 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -89,14 +90,13 @@ None yet.
 ### Blockers/Concerns
 
 - [Phase 5]: Extractor input must go through `ensure_clean`/`SecretFilter` (embedder input done in Phase 3). Before the extractor writes concept names: fold before cleaning (`canon_concept()` before `SecretFilter.clean`; 03-SECURITY AR-04).
-- [Phase 4]: `prefetch` must absorb `EmbedderNotReady`, `ValueError` and `ReadFailed` from `RecallEngine.recall` (03-REVIEW IN-07); any recall cache keyed by database name (ISOL-03 assumption). Read-path code-only error wrapping exists (`ReadFailed`).
 - [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
-- [Phase 4]: `sync_turn` must pass a rolling tail to `clean_window` so keys split across turns are caught; the prefetch read path reuses `ReadFailed` from Phase 3 (02-SECURITY follow-ups).
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
-- [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
 - [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
 - [Phase 5]: extraction from `messages` must drop `api_content` and strip fences first (Phase 4 research Pitfall 2).
+- [Phase 5]: Phase 5 touches the provider hooks: make `initialize()` idempotent / gate `sync_turn` on `_ctx == "primary"` (04-SECURITY follow-up 2, IN-06). Agent tools reuse the read Backend role; never share a Backend across roles (04-REVIEW CR-01).
+- [Phase 6]: Writer: a turn whose write always times out (`CXN39`) blocks the queue head (IN-09); e2e scratch `.env` kept by pytest basetemp retention (IN-05); real `hermes update` over an installed plugin and a real container-stop latency check (F-A accepted, SC4/PLUG-03 amended); re-run `scripts/hermes-install-rehearsal` at the release HEAD.
 
 ## Deferred Items
 
@@ -109,5 +109,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-15T09:00:45.259Z
-Stopped at: context exhaustion at 75% (2026-12-15)
+Stopped at: Phase 4 complete, ready to plan Phase 05
 Resume file: None

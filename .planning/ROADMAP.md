@@ -21,7 +21,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: TypeDB Infrastructure & Driver Facts** - Own pinned TypeDB container; driver/server behaviour locked by an integration suite (completed 2026-12-14)
 - [x] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore (completed 2026-12-14)
 - [x] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target (completed 2026-12-15)
-- [ ] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks
+- [x] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks (completed 2026-12-15)
 - [ ] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools
 - [ ] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release
 
@@ -129,7 +129,7 @@ Plans:
   3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
   4. When TypeDB is stopped, turns continue with no recall and no exception; the first turn after the stop may stall once for at most the recall deadline (~1.5 s), and later turns in that cool-off window add ~no latency (amended 2026-12-15, F-A accepted by the user). When TypeDB or the embedder hangs or is slow, a turn stalls at most once per breaker cool-off window, for at most the recall deadline (~1.5 s), and later turns in that window add no latency until the service recovers. There is no exception in either case, the circuit breaker opens, and recall resumes once the service is back.
   5. Cron sessions can recall but never write; subagent sessions are suppressed by the host (no recall, no writes). Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
-**Plans**: 8/8 plans executed
+**Plans**: 8/8 plans complete
 
 Plans:
 **Wave 1**
@@ -187,6 +187,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
-| 4. Hermes Plugin Read Path | 8/8 | In Progress | - |
+| 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 0/TBD | Not started | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |

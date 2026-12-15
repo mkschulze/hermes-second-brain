@@ -16,6 +16,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - ✓ Driver facts the schema and recall rely on are proven by tests (`docs/driver-facts.md`, F1-F24) — Phase 1
 - ✓ Safety kernel: secret filter (one `CleanText` choke point, fail closed), bound values, allow-listed identifiers; one database per project via `brain init`; schema v1 with versioned migrations; bitemporal history; export/restore (native + JSONL) with RC-bump runbook — Phase 2
 - ✓ Recall engine over fixtures: vector (exact two-stage S1) + concept + 1-2 hop expansion, RRF and recency/staleness/link factors, absolute floor, budget, trace; policy as schema functions (migration 0002); local fastembed default (google/embeddinggemma-300m), hosted providers refused until an adapter exists; `brain recall --trace`; eval harness with 112-query dev set, cross-project canary (0 leaks), sealed 80-query heldout (never run); dev baseline hit@5 0.8163, heldout target 0.7163 — Phase 3
+- ✓ Hermes plugin read path: `src/typedb_brain/` is the plugin directory (install by 40-char SHA, verified on v1.0.2 and loads on v1.0.3 without reinstall); `prefetch` with own 1.5 s deadline, in-flight guard and circuit breaker renders an inert fenced block inside `<memory-context>`; `sync_turn` fence-strips and secret-filters (rolling tail) and a primary-only background writer stores episodes (one Backend per role, capped exponential retry, outage codes never drop a turn); cron recalls only, subagent suppressed by the host; memory off without `memory.project`; background model download for primary only — Phase 4
 
 ### Active
 
@@ -32,9 +33,6 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
 
 **Plugin (Hermes MemoryProvider)**
-- [ ] Plugin directory `src/typedb_brain/` (the package itself, installed to `$HERMES_HOME/plugins/typedb_brain/`, Phase 4) implementing the required provider interface (`name`, `is_available`, `initialize`, `get_tool_schemas`, `handle_tool_call`, `get_config_schema`, `save_config`, `shutdown`)
-- [ ] `prefetch(query)`: hybrid recall — cosine similarity search + concept keyword match + 1–2 hop graph expansion; drops superseded notes and unapproved candidates; ranks by similarity, recency, link count, staleness; cut to ~2–4k chars
-- [ ] `sync_turn`: secret filter first, then store raw turn as `episode`; never blocks the agent loop (`spawn_context_thread`)
 - [ ] `on_pre_compress` / `on_session_end`: LLM extraction of notes, concepts, links, with dedup before writing (exact normalised match, then near-match → link to existing note)
 - [ ] `on_memory_write`: mirror built-in MEMORY.md writes into the graph
 - [ ] Agent tools: `memory_recall(query)`, `memory_link(a, b, kind)`, review tools for candidates
@@ -126,6 +124,8 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | Default embedder `google/embeddinggemma-300m` (Gemma terms) over `jina-embeddings-v2-base-de` (Apache-2.0) | Dev tie at each model's chosen floors (hit@5 0.83 vs 0.80, McNemar p=0.65); gemma better on paraphrase and cross-lingual | ✓ User decision 2026-12-15 (Phase 3) |
 | Heldout target = dev baseline hit@5 point estimate minus 10 points | User decision in Phase 3 discuss | ✓ `eval/target.toml` 0.7163 (re-checked after WR-01 re-baseline) |
 | Heldout sealed as out-of-tree plaintext + in-repo manifest hash; Phase 3 has no heldout run path | Avoids a passphrase prompt; guards accidental reads, not an adversary | ✓ Phase 3 (Claude's discretion) |
+| A stopped TypeDB may cost one recall-deadline stall (~1.5 s) per breaker cool-off window | Driver on a dead open connection waits request timeout + ~2 s, so the deadline fires first; no config fix | ✓ User decision 2026-12-15 (Phase 4, F-A; SC4/PLUG-03 amended) |
+| One TypeDB Backend per role (read 650 ms, write 5 s) | A shared driver let a timed-out recall close the writer's connection (review CR-01) | ✓ Phase 4 |
 | Recall policy as TypeDB schema functions, applied in a stage after the vector search | Same-stage policy flips the planner to the lossy ANN path | ✓ Phase 3 (S1 parity vs numpy at 4k notes) |
 | Supersession counts only if the newer note is approved (not candidate/rejected/retracted) | A chain a<-b<-c must hide a | ✓ Phase 3 (RECL-03 reworded) |
 
@@ -147,4 +147,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-15 after Phase 3*
+*Last updated: 2026-12-15 after Phase 4*
