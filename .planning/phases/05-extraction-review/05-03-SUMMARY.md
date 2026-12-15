@@ -64,6 +64,13 @@ Hermes `messages` become a secret-filtered, fence-free, summary-free list of con
 - **Files:** `src/typedb_brain/extraction/window.py`, `tests/unit/test_extraction_window.py`
 - **Commit:** 0e97d92
 
+**1b. [Security review, coordinator request] Steering evidence must support the note text**
+- **Issue:** the SAFE-04 gate only checked that `evidence_quote` is a substring of a user turn, so a model steered by tool text could cite a trivial user quote ("ok") for a note whose text came from tool output.
+- **Fix:** a steering category (user_preference, architectural_rule) stays only if the normalised quote is at least 15 chars with at least 3 words (`MIN_QUOTE_CHARS`, `MIN_QUOTE_TOKENS`) and at least `MIN_TEXT_SUPPORT` = 0.5 of the note's content words (lower-case word tokens minus a tiny DE+EN stopword set) occur in the quote. Otherwise it is downgraded to project_fact, the note is kept. Tests: "ok" quote, unrelated long quote, two-word quote, English paraphrase stays steering, German case stays steering.
+- **Files:** `src/typedb_brain/extraction/schema.py`, `tests/unit/test_extraction_schema.py`
+- **Commit:** see `git log` (`fix(05-03): steering evidence must support the note text (security review)`)
+- **Trade-off:** no stemming, so a heavy paraphrase ("preferred" vs "prefers") can be downgraded; that errs toward project_fact, the safe side.
+
 **2. [Rule 2 - Security] `actor_id` also hashes provider-key prefixes**
 - **Issue:** `parse_id` does not refuse `sk-ant-` + letters-only (the filter's documented false negative, D-04), so the plan's required case `actor_id("chat", "sk-ant-" + "a"*40)` would have stored the raw value.
 - **Fix:** a small prefix regex (`sk-`, `pa-`, `ghp_`, `xoxb-` and similar) forces the hashed form. Side effect: an actor name that starts with such a prefix (e.g. `al-ice`) is hashed too; harmless.
