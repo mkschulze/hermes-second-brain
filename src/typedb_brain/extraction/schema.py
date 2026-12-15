@@ -87,7 +87,9 @@ _STEERING = (NoteKind.USER_PREFERENCE, NoteKind.ARCHITECTURAL_RULE)
 # really came from tool output (security review).
 MIN_QUOTE_CHARS = 15
 MIN_QUOTE_TOKENS = 3
-MIN_TEXT_SUPPORT = 0.5  # share of the note's content words that appear in the quote
+# Near-full coverage: a model-written steering note may add at most this many content words the
+# user did not say, so a note cannot smuggle an extra instruction behind a real quote (security review).
+MAX_UNSUPPORTED_TOKENS = 1
 # shortcut: tiny DE+EN stopword set and no stemming; upgrade if paraphrases are downgraded too often
 _STOPWORDS = frozenset(
     re.split(
@@ -104,13 +106,19 @@ def _words(text: str) -> list[str]:
     return re.findall(r"\w+", text.casefold())
 
 
+def _in_turn(quote: list[str], turn: list[str]) -> bool:
+    """The quote's words are a contiguous run of the turn's words, so it cannot start or end mid-word."""
+    n = len(quote)
+    return n > 0 and any(turn[i : i + n] == quote for i in range(len(turn) - n + 1))
+
+
 def _quote_supports(quote: str, text: str) -> bool:
-    """quote is already normalised; True when it is long enough and covers enough of the note text."""
+    """quote is already normalised; True when it is long enough and covers (nearly) all of the note text."""
     q = _words(quote)
     if len(quote) < MIN_QUOTE_CHARS or len(q) < MIN_QUOTE_TOKENS:
         return False
     content = {w for w in _words(text) if w not in _STOPWORDS}
-    return bool(content) and len(content & set(q)) / len(content) >= MIN_TEXT_SUPPORT
+    return bool(content) and len(content - set(q)) <= MAX_UNSUPPORTED_TOKENS
 
 
 _LABELS = {
@@ -220,7 +228,7 @@ def validate_extraction(
         quote = _norm(n["evidence_quote"])
         if turn is None or not 15 <= len(text) <= 400:
             continue
-        if not quote or quote not in _norm(turn.text):
+        if not _in_turn(_words(quote), _words(_norm(turn.text))):
             continue
         role = "tool" if turn.untrusted else turn.role
         if category in _STEERING and (
