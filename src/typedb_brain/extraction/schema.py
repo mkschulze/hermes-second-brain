@@ -115,6 +115,16 @@ _NEGATIONS = frozenset(
         "dont",
         "doesnt",
         "wont",
+        "isnt",
+        "cant",
+        "wasnt",
+        "arent",
+        "shouldnt",
+        "wouldnt",
+        "couldnt",
+        "didnt",
+        "havent",
+        "hasnt",
         "nicht",
         "nichts",
         "kein",
@@ -129,12 +139,18 @@ _NEGATIONS = frozenset(
         "nein",
     ]
 )
-_TOKEN = re.compile(r"\w+")
+# one-to-one, so character positions in the original text stay valid
+_APOSTROPHES = str.maketrans(dict.fromkeys("\u2019\u02bc\uff07\u2032\u2018`", "'"))
+_TOKEN = re.compile(r"\w+(?:'\w+)*")
+_CLAUSE_END = re.compile(r"[.!?;,\n]|\b(?:aber|but|jedoch)\b", re.IGNORECASE)
 
 
 def _spans(text: str) -> list[tuple[str, int, int]]:
-    """Word tokens (NFKC, case-folded) with their character span in the original text."""
-    return [(norm_text(m.group()), m.start(), m.end()) for m in _TOKEN.finditer(text)]
+    """Word tokens (NFKC, case-folded, in-word apostrophes dropped: don't -> dont) with their span."""
+    return [
+        (norm_text(m.group().replace("'", "")), m.start(), m.end())
+        for m in _TOKEN.finditer(text.translate(_APOSTROPHES))
+    ]
 
 
 def _words(text: str) -> list[str]:
@@ -142,15 +158,16 @@ def _words(text: str) -> list[str]:
 
 
 def _negated(text: str) -> bool:
-    return bool(_NEGATIONS & set(_words(text))) or bool(
-        re.search(r"n['\u2019]t\b", text.casefold())
-    )
+    return bool(_NEGATIONS & set(_words(text)))
 
 
-def _locate(quote: list[str], turn_text: str) -> str | None:
-    """The turn's own characters for the first contiguous run of the quote's words, else None.
+def _locate(quote: list[str], turn_text: str) -> tuple[str, str] | None:
+    """(the turn's own characters for the first contiguous run of the quote's words, the clause around
+    it), else None.
 
-    Word-bounded (no mid-word match) and verbatim: what is stored is never the model's string.
+    Word-bounded (no mid-word match) and verbatim: what is stored is never the model's string. The
+    clause (up to . ! ? ; , newline, aber/but/jedoch) is where polarity is judged, so a quote cannot
+    cut the negation off ("I would never use tabs" -> "use tabs").
     """
     spans, n = _spans(turn_text), len(quote)
     if n == 0:
@@ -158,19 +175,25 @@ def _locate(quote: list[str], turn_text: str) -> str | None:
     words = [t for t, _, _ in spans]
     for i in range(len(words) - n + 1):
         if words[i : i + n] == quote:
-            return turn_text[spans[i][1] : spans[i + n - 1][2]]
+            start, end = spans[i][1], spans[i + n - 1][2]
+            marks = list(_CLAUSE_END.finditer(turn_text))
+            lo = max((m.end() for m in marks if m.end() <= start), default=0)
+            hi = min(
+                (m.start() for m in marks if m.start() >= end), default=len(turn_text)
+            )
+            return turn_text[start:end], turn_text[lo:hi]
     return None
 
 
-def _quote_supports(quote: str, text: str) -> bool:
+def _quote_supports(quote: str, clause: str, text: str) -> bool:
     """quote is the verbatim span from the turn; True when it is long enough, covers (nearly) all of
-    the note text and has the same polarity."""
+    the note text and the note has the polarity of the quote's clause."""
     q = _words(quote)
     if len(norm_text(quote)) < MIN_QUOTE_CHARS or len(q) < MIN_QUOTE_TOKENS:
         return False
     content = {w for w in _words(text) if w not in _STOPWORDS}
     supported = content & set(q)
-    if not content or _negated(text) != _negated(quote):
+    if not content or _negated(text) != _negated(clause):
         return False
     if len(content) <= 2:
         return len(supported) == len(content)
@@ -283,12 +306,13 @@ def validate_extraction(
         turn = by_index.get(n["evidence_turn"])
         if turn is None or not 15 <= len(text) <= 400:
             continue
-        quote = _locate(_words(n["evidence_quote"]), turn.text)
-        if quote is None:
+        located = _locate(_words(n["evidence_quote"]), turn.text)
+        if located is None:
             continue
+        quote, clause = located
         role = "tool" if turn.untrusted else turn.role
         if category in _STEERING and (
-            role != "user" or not _quote_supports(quote, text)
+            role != "user" or not _quote_supports(quote, clause, text)
         ):  # SAFE-04: no steering note without a user quote that backs the note text
             category = NoteKind.PROJECT_FACT
         ident = (category, norm_text(text))

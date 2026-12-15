@@ -23,7 +23,7 @@ FILTER = SecretFilter(exact_values=lambda: ())
 CFG = ReconcileConfig()
 AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 USER0 = (
-    "Please always run ruff before every commit and never skip the lint step in this project, "
+    "Please always run ruff before every commit, and never skip the lint step in this project, "
     "because that is how I like to work on all of my repositories every single day."
 )
 ASSIST3 = (

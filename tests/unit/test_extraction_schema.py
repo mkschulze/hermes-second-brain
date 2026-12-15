@@ -381,3 +381,32 @@ def test_padding_cannot_satisfy_the_minimum_quote_length():
         "      yaml ok go ..........      ",
     )
     assert d.category == NoteKind.PROJECT_FACT
+
+
+def test_polarity_is_judged_on_the_clause_around_the_quote():
+    d = _user_note(
+        "I would never use tabs in YAML files",
+        "Use tabs in YAML files.",
+        "use tabs in YAML files",
+    )
+    assert d.category == NoteKind.PROJECT_FACT
+    # a negation in an earlier clause does not count
+    d = _user_note(
+        "I never liked spaces, but use tabs in YAML files",
+        "Use tabs in YAML files.",
+        "use tabs in YAML files",
+    )
+    assert d.category == NoteKind.USER_PREFERENCE
+
+
+@pytest.mark.parametrize("apostrophe", ["'", "’", "ʼ", "＇", "′"])
+def test_unicode_apostrophes_still_count_as_negation(apostrophe):
+    from typedb_brain.extraction.schema import _negated
+
+    assert _negated(f"I don{apostrophe}t want tabs in YAML files")
+    assert _negated(f"It isn{apostrophe}t used")
+    user = f"I don{apostrophe}t want tabs in YAML files"
+    kept = _user_note(user, "I don't want tabs in YAML files.", user)
+    assert kept.category == NoteKind.USER_PREFERENCE
+    flipped = _user_note(user, "I want tabs in YAML files.", "want tabs in YAML files")
+    assert flipped.category == NoteKind.PROJECT_FACT
