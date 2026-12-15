@@ -90,6 +90,14 @@ def test_nothing_from_api_content_fences_or_tool_calls_reaches_a_turn():
         assert bad not in blob
 
 
+def test_a_key_crossing_the_tool_cap_leaves_no_fragment():
+    # filter first, cap second: a cut through the key would leave an unmatched fragment
+    text = "x" * 1980 + " " + ANT + " tail " * 50
+    out = eligible_turns([{"role": "tool", "content": text}], FILTER)[0].text
+    assert len(out) <= 2000
+    assert not any(ANT[i : i + 12] in out for i in range(len(ANT) - 11))
+
+
 def test_summary_rows_are_recognised():
     c = _corpus()
     assert [is_summary_row(m) for m in c[:6]] == [False, True, True, True, True, True]

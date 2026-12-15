@@ -124,8 +124,6 @@ def eligible_turns(
         text = strip_fences(text).strip()
         if not text:
             continue
-        if role == "tool" and len(text) > tool_cap:
-            text = text[: tool_cap - 2] + " …"
         rows.append((role, text))
     if not rows:
         return []
@@ -135,6 +133,9 @@ def eligible_turns(
     seen: dict[tuple[str, str], int] = {}
     turns = []
     for i, ((role, _), text) in enumerate(zip(rows, cleaned, strict=True)):
+        if role == "tool" and len(text) > tool_cap:
+            # cap only after filtering: a cut through a key leaves a fragment no pattern matches
+            text = secret_filter.clean(text[: tool_cap - 2] + " …")
         ident = (role, _norm(text))
         nth = seen[ident] = seen.get(ident, -1) + 1
         turns.append(Turn(i, role, text, message_key(role, text, nth), role == "tool"))
