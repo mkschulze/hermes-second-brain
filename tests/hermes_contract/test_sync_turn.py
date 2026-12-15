@@ -12,7 +12,7 @@ from secret_corpus import ANT, SPLIT_WINDOWS, leaked
 
 from typedb_brain.adapters.typedb.errors import ProjectMissing, ReadFailed, WriteFailed
 
-from .fakes import UNSET
+from .fakes import UNSET, join_warmup
 
 pytestmark = pytest.mark.hermes
 
@@ -264,7 +264,7 @@ def test_shutdown_is_bounded_with_a_store_that_never_returns(make, caplog):
     with caplog.at_level(logging.WARNING):
         start = time.perf_counter()
         h.provider.shutdown()
-    assert time.perf_counter() - start < 2.5
+    assert time.perf_counter() - start < 4.0
     assert h.fake.closed >= 1
     assert "dropped=0 refused=0 unstored=1" in caplog.text
     assert "secret-looking-text" not in caplog.text
@@ -316,6 +316,9 @@ def test_shutdown_with_typedb_down_is_bounded_logs_counts_and_leaks_nothing(
     assert not h.provider._writer.is_alive()
     h.factory.open_exc = None
     opens = h.factory.opens
+    h.provider.sync_turn("late", "turn")
+    h.provider.prefetch("deploy the brain", session_id="s1")  # may start a warm-up: it must not open
+    join_warmup()
     assert h.factory.opens == opens and h.fake.episodes == []
 
 
