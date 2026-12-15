@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from typing import Protocol
 
-from ..core.canon import canon_concept
+from ..core.canon import actor_id, canon_concept
 from ..core.extraction_model import (
     BatchMark,
     CommitPlan,
@@ -18,9 +18,10 @@ from ..core.extraction_model import (
     PlannedDerivation,
     PlannedLink,
     PlannedNote,
+    PlannedRetraction,
     PlannedSupersession,
 )
-from ..core.identifiers import EvidenceRole, LinkKind, Origin, parse_id
+from ..core.identifiers import EvidenceRole, LinkKind, NoteKind, Origin, parse_id
 from ..core.ports import Embedder
 from ..core.reconcile import (
     RECONCILE_INSTRUCTIONS,
@@ -369,3 +370,84 @@ def run_job(
         tuple(derivations),
     )
     return Ok(plan, len(planned))
+
+
+def run_mirror(
+    job: Job,
+    *,
+    embedder: Embedder | None,
+    graph: GraphPort,
+    secret_filter: SecretFilter,
+    cfg: ReconcileConfig,
+    now: datetime | None = None,
+) -> Ok | Retry:
+    """Map one MEMORY.md write onto the graph (D-17, R-4). No LLM, no batch marker.
+
+    add: a live project_fact (origin memory_write) unless the text or a duplicate already exists.
+    replace: a new note superseding the note the mirror created for previous_content, else an add.
+    remove: a soft retraction (redact=False) of a note the mirror itself created; nothing otherwise.
+    """
+    now = now or datetime.now(UTC)
+    op = job.mirror
+    empty = Ok(CommitPlan(Origin.MEMORY_WRITE, now), 0)
+    if op is None:
+        return empty
+    text = _clean(secret_filter, op.content)
+    previous = (
+        None
+        if op.previous_content is None
+        else _clean(secret_filter, op.previous_content)
+    )
+    kind = NoteKind.PROJECT_FACT
+
+    def mirrored(note_text: CleanText | None) -> str | None:
+        """Id of the note the mirror itself created for this text, else None (T-05-26)."""
+        if note_text is None:
+            return None
+        nid = note_id_for(job.project, kind, note_text)
+        return (
+            nid if graph.origins([nid]).get(nid) == Origin.MEMORY_WRITE.value else None
+        )
+
+    if op.action == "remove":
+        old = mirrored(previous)
+        if old is None:
+            return empty
+        retraction = PlannedRetraction(
+            old,
+            actor_id("mirror", job.session_id),
+            secret_filter.clean("memory.md remove"),
+            redact=False,
+        )
+        return Ok(CommitPlan(Origin.MEMORY_WRITE, now, retractions=(retraction,)), 0)
+    if op.action not in ("add", "replace") or text is None:
+        return empty
+
+    new_id = note_id_for(job.project, kind, text)
+    old = mirrored(previous) if op.action == "replace" and previous != text else None
+    exists = bool(graph.existing_ids(list(category_ids(job.project, text).values())))
+    supersession = (PlannedSupersession(new_id, old),) if old is not None else ()
+    if exists:  # exact tier: never re-add (R-2); a replace still retires the old note
+        return Ok(CommitPlan(Origin.MEMORY_WRITE, now, supersessions=supersession), 0)
+    if embedder is None or not embedder.ready:
+        return Retry("embedder")
+    try:
+        (vector,) = embedder.embed_documents([text])
+    except Exception:  # noqa: BLE001 - model not loaded or failed: retry on a later session
+        return Retry("embedder")
+    if old is None:
+        near = graph.neighbours(vector, limit=1, floor=cfg.t_dup)
+        if near and band(near[0].score, text, near[0].content, cfg) == "duplicate":
+            return empty
+    note = PlannedNote(
+        new_id, kind, text, job.captured_at, Origin.MEMORY_WRITE, tuple(vector)
+    )
+    derivation = PlannedDerivation(new_id, job.session_id, EvidenceRole.ASSISTANT)
+    plan = CommitPlan(
+        Origin.MEMORY_WRITE,
+        now,
+        notes=(note,),
+        supersessions=supersession,
+        derivations=(derivation,),
+    )
+    return Ok(plan, 1)

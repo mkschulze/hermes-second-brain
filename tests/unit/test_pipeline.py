@@ -428,7 +428,7 @@ def test_second_opinion_must_agree_before_a_supersede(second, applied):
 
 def test_every_supersession_comes_from_the_gate():
     path = Path(__file__).parents[2] / "src/typedb_brain/extraction/pipeline.py"
-    src = path.read_text()
+    src = path.read_text().split("def run_mirror")[0]  # run_job only
     assert len(re.findall(r"PlannedSupersession\(", src)) == 1
     assert src.index("gate_supersede(") < src.index("PlannedSupersession(c.note_id")
 
@@ -496,3 +496,113 @@ def test_links_only_join_notes_created_in_this_plan():
         emb=Mapped({NEW: vec(0.98)}),
     )
     assert len(out.plan.notes) == 1 and out.plan.links == ()
+
+
+# ---- Task 3: MEMORY.md mirror --------------------------------------------------------------------
+from typedb_brain.extraction.pipeline import run_mirror
+from typedb_brain.extraction.spool import MirrorOp
+
+MEM = "The staging database listens on port 1761 for tests."
+MEM2 = "The staging database listens on port 1762 for tests."
+
+
+def mirror_job(action, content, previous=None, session="s9"):
+    op = MirrorOp(
+        action,
+        FILTER.clean(content),
+        None if previous is None else FILTER.clean(previous),
+    )
+    return Job("xm-" + "0" * 40, "mirror", PROJECT, session, "extract_v1", AT, (), op)
+
+
+def mirror(j, g, emb=None):
+    return run_mirror(
+        j, embedder=emb or embedder(), graph=g, secret_filter=FILTER, cfg=CFG, now=AT
+    )
+
+
+def test_mirror_add_creates_a_live_memory_write_note():
+    g = FakeGraph()
+    out = mirror(mirror_job("add", MEM), g)
+    (n,) = out.plan.notes
+    assert (n.kind, n.origin) == (NoteKind.PROJECT_FACT, Origin.MEMORY_WRITE)
+    assert n.note_id == note_id_for(PROJECT, NoteKind.PROJECT_FACT, MEM)
+    (d,) = out.plan.derivations
+    assert (d.evidence_role, d.session_id) == (EvidenceRole.ASSISTANT, "s9")
+    assert out.plan.batch is None
+    g.commit(out.plan)
+    assert g.is_recallable(n.note_id)
+
+
+def test_the_same_text_from_extraction_and_the_mirror_is_one_note():
+    g = FakeGraph()
+    seed(g, MEM, vec(1.0))
+    assert mirror(mirror_job("add", MEM), g).plan.notes == ()
+
+
+def test_mirror_add_next_to_a_duplicate_band_note_is_empty():
+    g = FakeGraph()
+    seed(g, MEM2, vec(1.0))
+    emb = Mapped({MEM: vec(0.99)})
+    # numbers differ (1761 vs 1762): the guard keeps it out of the duplicate band
+    assert len(mirror(mirror_job("add", MEM), g, emb).plan.notes) == 1
+    g2 = FakeGraph()
+    seed(g2, "The staging database listens on port 1761 for every test.", vec(1.0))
+    assert mirror(mirror_job("add", MEM), g2, emb).plan.notes == ()
+
+
+def test_mirror_with_an_unready_embedder_is_a_retry():
+    assert mirror(mirror_job("add", MEM), FakeGraph(), embedder(False)) == Retry(
+        "embedder"
+    )
+
+
+def test_mirror_replace_supersedes_only_a_note_it_created():
+    g = FakeGraph()
+    old = mirror(mirror_job("add", MEM), g).plan
+    g.commit(old)
+    old_id = old.notes[0].note_id
+    out = mirror(mirror_job("replace", MEM2, MEM), g)
+    (n,) = out.plan.notes
+    (s,) = out.plan.supersessions
+    assert (s.newer, s.older) == (n.note_id, old_id)
+    # an extracted old note is not touched: a plain add
+    g2 = FakeGraph()
+    seed(g2, MEM, vec(1.0))
+    out = mirror(mirror_job("replace", MEM2, MEM), g2, Mapped({}))
+    assert len(out.plan.notes) == 1 and out.plan.supersessions == ()
+    # the new text already exists: only the supersession
+    g.commit(mirror(mirror_job("add", MEM2), g).plan)
+    out = mirror(mirror_job("replace", MEM2, MEM), g)
+    assert out.plan.notes == () and len(out.plan.supersessions) == 1
+
+
+def test_mirror_remove_retracts_softly_and_only_what_the_mirror_made():
+    g = FakeGraph()
+    plan = mirror(mirror_job("add", MEM), g).plan
+    g.commit(plan)
+    nid = plan.notes[0].note_id
+    before = dict(g.notes[nid])
+    out = mirror(mirror_job("remove", MEM, MEM), g)
+    (r,) = out.plan.retractions
+    assert (r.note_id, r.retracted_by, r.reason, r.redact) == (
+        nid,
+        "mirror:s9",
+        "memory.md remove",
+        False,
+    )
+    g.commit(out.plan)
+    assert not g.is_recallable(nid)
+    assert nid not in [
+        n.note_id for n in g.neighbours(before["vector"], limit=5, floor=0.1)
+    ]
+    assert g.notes[nid]["content"] == before["content"]
+    assert g.notes[nid]["vector"] == before["vector"]
+
+
+def test_mirror_remove_without_a_target_or_for_an_extracted_note_is_empty():
+    g = FakeGraph()
+    seed(g, MEM, vec(1.0))
+    for j in (mirror_job("remove", MEM, MEM), mirror_job("remove", MEM, None)):
+        assert mirror(j, g).plan.retractions == ()
+    assert mirror(mirror_job("remove", MEM, MEM2), g).plan.retractions == ()
