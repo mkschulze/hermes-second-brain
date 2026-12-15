@@ -225,3 +225,25 @@ def test_extraction_package_is_hermes_driver_and_network_free():
             else:
                 continue
             assert not [n for n in names if n.split(".")[0] in banned], path.name
+
+
+def test_a_raw_cut_tool_row_is_dropped_unless_its_text_stays_far_from_the_cut():
+    from typedb_brain.extraction.window import RAW_CUT_KEY, TOOL_CAP, TOOL_MARGIN
+
+    short, long_ = "t" * 500, "t" * (TOOL_CAP + TOOL_MARGIN + 1)
+    msgs = [
+        {"role": "user", "content": "one"},
+        {"role": "tool", "content": short, RAW_CUT_KEY: True},  # shrunk: dropped
+        {
+            "role": "tool",
+            "content": long_,
+            RAW_CUT_KEY: True,
+        },  # the cut is far beyond the 2 KB kept
+        {"role": "tool", "content": short},  # never cut: kept
+    ]
+    turns = eligible_turns(msgs, FILTER)
+    assert [(t.index, t.role, len(t.text)) for t in turns] == [
+        (0, "user", 3),
+        (1, "tool", TOOL_CAP),
+        (2, "tool", 500),
+    ]

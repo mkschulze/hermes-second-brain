@@ -65,7 +65,9 @@ from .core.tools import (
 from .extraction.schema import EXTRACTION_VERSION
 from .extraction.spool import Job, MirrorOp, Spool, mirror_job_id
 from .extraction.window import (
-    TOOL_CAP,
+    RAW_CUT_KEY,
+    TOOL_MARGIN,
+    TOOL_RAW,
     eligible_turns,
     job_id_for,
     split_windows,
@@ -101,11 +103,7 @@ _JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _XJOIN_S = 1.0  # ... and this long for the extraction thread, so a hung LLM call costs shutdown 1 s (D-21)
 # clean_window refuses more than 1 MiB: a capture takes the newest messages up to this many characters
 _CAPTURE_CAP = 512 * 1024
-# A tool message longer than _TOOL_RAW is cut to it before it counts against _CAPTURE_CAP and before the
-# filter sees it (WR-06). eligible_turns keeps only the first TOOL_CAP characters, cut after filtering, so
-# a key split by this raw cut lies ~30 KB beyond anything stored. shortcut: that holds unless the
-# filter or strip_fences shrinks a >30 KB message to under 2 KB; no known pattern does.
-_TOOL_RAW = TOOL_CAP * 16
+_TOOL_RAW, _TOOL_MARGIN = TOOL_RAW, TOOL_MARGIN  # see extraction/window.py
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _DROPPED = "typedb_brain.dropped"
@@ -1237,20 +1235,31 @@ class TypeDBBrainProvider(MemoryProvider):
 
     @staticmethod
     def _rows(messages) -> list[dict]:
-        """role, content and the summary marker of each message, copied; api_content and the rest stay behind (T-05-32)."""
-        return [
-            {
-                "role": m.get("role"),
-                "content": c[:_TOOL_RAW]
-                if m.get("role") == "tool"
-                and isinstance(c := m.get("content"), str)
-                and len(c) > _TOOL_RAW
-                else m.get("content"),
-                "_compressed_summary": m.get("_compressed_summary"),
-            }
-            for m in messages
-            if isinstance(m, Mapping)
-        ]
+        """role, content, the summary marker and the raw-cut flag of each message, copied; api_content and
+        the rest stay behind (T-05-32).
+
+        A tool message longer than _TOOL_RAW is cut to _TOOL_RAW - _TOOL_MARGIN, back to its last line
+        break within that margin when there is one, and flagged: eligible_turns drops a flagged row whose
+        filtered text is short, so no text next to the cut is ever stored (WR-06).
+        """
+        rows = []
+        for m in messages:
+            if not isinstance(m, Mapping):
+                continue
+            c, cut = m.get("content"), bool(m.get(RAW_CUT_KEY))
+            if m.get("role") == "tool" and isinstance(c, str) and len(c) > _TOOL_RAW:
+                c, cut = c[: _TOOL_RAW - _TOOL_MARGIN], True
+                nl = c.rfind("\n", len(c) - _TOOL_MARGIN)
+                c = c[:nl] if nl >= 0 else c
+            rows.append(
+                {
+                    "role": m.get("role"),
+                    "content": c,
+                    "_compressed_summary": m.get("_compressed_summary"),
+                    RAW_CUT_KEY: cut,
+                }
+            )
+        return rows
 
     @staticmethod
     def _newest(messages) -> tuple[list[dict], str, int]:

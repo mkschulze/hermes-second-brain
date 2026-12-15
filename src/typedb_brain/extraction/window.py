@@ -17,9 +17,12 @@ __all__ = [
     "CONTINUATION_TEXTS",
     "LEGACY_SUMMARY_PREFIX",
     "MERGED_PRIOR_CONTEXT_HEADER",
+    "RAW_CUT_KEY",
     "SUMMARY_END_MARKER",
     "SUMMARY_MARKER_KEY",
     "TOOL_CAP",
+    "TOOL_MARGIN",
+    "TOOL_RAW",
     "FilterRefused",
     "Turn",
     "eligible_turns",
@@ -48,6 +51,13 @@ SUMMARY_END_MARKER = "--- END OF CONTEXT SUMMARY — respond to the message belo
 MERGED_PRIOR_CONTEXT_HEADER = "[PRIOR CONTEXT — for reference only; not a new message]"
 
 TOOL_CAP = 2000
+# A tool message longer than TOOL_RAW is cut by the capture before it is filtered, and TOOL_MARGIN of what is
+# left is dropped too (WR-06). Text next to such a cut must never be stored: a key split by it leaves a fragment
+# no pattern matches. Normally the cut lies ~28 KB beyond the 2 KB kept; if filtering or fence stripping shrinks
+# the message so far that it does not, the whole tool row is dropped.
+TOOL_RAW = TOOL_CAP * 16
+TOOL_MARGIN = 4096  # longer than any key or PEM block pattern
+RAW_CUT_KEY = "_raw_cut"
 _ROLES = ("user", "assistant", "tool")
 
 
@@ -111,7 +121,7 @@ def eligible_turns(
     lead is the end of the message just before `messages` (a caller that cut the list): it is matched
     together with the first message so a key split across the cut is masked, and never stored.
     """
-    rows: list[tuple[str, str]] = []
+    rows: list[tuple[str, str, bool]] = []
     for m in messages:
         if not isinstance(m, Mapping) or (role := m.get("role")) not in _ROLES:
             continue
@@ -125,17 +135,20 @@ def eligible_turns(
         text = strip_fences(text).strip()
         if not text:
             continue
-        rows.append((role, text))
+        rows.append((role, text, bool(m.get(RAW_CUT_KEY))))
     if not rows:
         return []
     cleaned = secret_filter.clean_window(
-        [lead, *(t for _, t in rows)] if lead else [t for _, t in rows]
+        [lead, *(t for _, t, _ in rows)] if lead else [t for _, t, _ in rows]
     )  # one window: split keys are masked
     if lead:
         cleaned = cleaned[1:]
     seen: dict[tuple[str, str], int] = {}
     turns = []
-    for i, ((role, _), text) in enumerate(zip(rows, cleaned, strict=True)):
+    for (role, _, raw_cut), text in zip(rows, cleaned, strict=True):
+        if role == "tool" and raw_cut and len(text) <= tool_cap + TOOL_MARGIN:
+            continue  # shrunk by filtering: the raw cut may sit inside what would be kept (WR-06)
+        i = len(turns)
         if role == "tool" and len(text) > tool_cap:
             # cap only after filtering: a cut through a key leaves a fragment no pattern matches
             text = secret_filter.clean(text[: tool_cap - 2] + " …")

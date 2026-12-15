@@ -485,14 +485,16 @@ def test_the_capture_takes_the_newest_messages_within_the_cap(make):
 
 
 def test_tool_output_is_cut_before_it_counts_against_the_cap(make):
-    from typedb_brain.hermes_plugin import _TOOL_RAW, TypeDBBrainProvider
+    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW, TypeDBBrainProvider
 
     rows = [{"role": "user", "content": "what is the port of the brain database?"}]
     rows += [{"role": "tool", "content": "t" * 100_000}] * 10  # 1 MB of tool output
     rows.append({"role": "user", "content": "and the user of it?"})
     picked, _, skipped = TypeDBBrainProvider._newest(rows)
     assert skipped == 0 and len(picked) == 12  # the older user turn is not pushed out
-    assert all(len(r["content"]) == _TOOL_RAW for r in picked if r["role"] == "tool")
+    tools = [r for r in picked if r["role"] == "tool"]
+    assert all(len(r["content"]) == _TOOL_RAW - _TOOL_MARGIN for r in tools)
+    assert all(r["_raw_cut"] for r in tools)
 
 
 @pytest.mark.parametrize(
@@ -513,6 +515,36 @@ def test_a_key_in_tool_output_never_reaches_the_spool(make, secret, parts, offse
     assert "t" * 10 in body  # the tool text itself was kept
     for part in parts:
         assert not any(part[i : i + 12] in body for i in range(len(part) - 11))
+
+
+@pytest.mark.parametrize("newlines", [False, True], ids=["one-line", "with-newlines"])
+@pytest.mark.parametrize(
+    ("secret", "parts"), [(ANT, [ANT]), (PEM, PEM_BODY)], ids=["key", "pem"]
+)
+def test_a_key_split_by_the_raw_cut_is_never_stored_even_when_fences_shrink_the_text(
+    make, secret, parts, newlines
+):
+    """A huge fenced block is stripped, so the raw cut lands next to text that would be kept (WR-06)."""
+    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW
+
+    h = make(available=False)
+    cut = _TOOL_RAW - _TOOL_MARGIN
+    fenced = f"<memory-context>{'x' * (cut - 100)}</memory-context>"  # stripped: almost nothing is left
+    gap = (
+        "\n" if newlines else ""
+    )  # a line break lets the cut fall back to the end of the fence
+    # the key starts 20 characters before the plain cut, so only its first characters survive the cut
+    tool = (
+        fenced + gap + "t" * (cut - 20 - len(fenced) - len(gap)) + secret + "u" * 6000
+    )
+    assert len(tool) > _TOOL_RAW
+    h.provider.on_session_end([{"role": "tool", "content": tool}, *conversation()])
+    wait_for(lambda: len(jobs(h)) == 1, "the spooled window")
+    stored = jobs(h)[0].read_text()
+    assert "x" * 50 not in stored  # the fence really was stripped
+    for part in parts:
+        assert not any(part[i : i + 12] in stored for i in range(len(part) - 11))
+    assert '"role": "tool"' not in stored  # the row next to the cut is dropped
 
 
 def test_the_hooks_return_at_once_and_a_capture_behind_a_busy_job_survives_shutdown(
