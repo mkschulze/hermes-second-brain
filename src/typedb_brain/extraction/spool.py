@@ -4,6 +4,7 @@ Layout: <root>/jobs/<job_id>.jsonl, one header line then one line per turn. Only
 through SecretFilter is accepted. Errors are OSError and propagate (the plugin hook catches them).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -38,13 +39,26 @@ class Job:
     mirror: MirrorOp | None = None
 
 
+def mirror_job_id(session_id: str, op: MirrorOp, captured_at: datetime) -> str:
+    blob = "\x1f".join(
+        [
+            session_id,
+            op.action,
+            op.content,
+            op.previous_content or "",
+            captured_at.isoformat(),
+        ]
+    )
+    return "xm-" + hashlib.sha256(blob.encode()).hexdigest()[:40]
+
+
 def _check_id(job_id: str) -> str:
     if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
         raise ValueError("invalid job id")
     return job_id
 
 
-def _write_new(path: Path, data: str) -> None:
+def _atomic_write(path: Path, data: str) -> None:
     """Temp file in the same directory (0600, O_EXCL), fsync, then rename: no half-written file."""
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -104,7 +118,7 @@ class Spool:
             )
             for t in job.turns
         ]
-        _write_new(path, "\n".join(lines) + "\n")
+        _atomic_write(path, "\n".join(lines) + "\n")
         return path
 
     def load(self, job_id: str) -> Job | None:
@@ -153,3 +167,42 @@ class Spool:
             IndexError,
         ):  # corrupt file: a cache miss
             return None
+
+    def pending(self) -> list[str]:
+        """Job ids, oldest first; foreign or temporary files are ignored."""
+        jobs = self._root / "jobs"
+        if not jobs.is_dir():
+            return []
+        found = []
+        for p in jobs.iterdir():
+            if p.suffix == ".jsonl" and _JOB_ID.fullmatch(p.stem):
+                try:
+                    found.append((p.stat().st_mtime_ns, p.stem))
+                except FileNotFoundError:  # taken by done() meanwhile
+                    pass
+        return [job_id for _, job_id in sorted(found)]
+
+    def _ledger(self, session_id: str) -> Path:
+        digest = hashlib.sha256(session_id.encode("utf-8", "replace")).hexdigest()
+        return self._root / "ledger" / f"{digest[:32]}.json"
+
+    def covered(self, session_id: str) -> frozenset[str]:
+        try:
+            return frozenset(json.loads(self._ledger(session_id).read_text())["keys"])
+        except (FileNotFoundError, ValueError, KeyError, TypeError):  # a cache
+            return frozenset()
+
+    def done(self, job: Job) -> None:
+        """Ledger first, then unlink: a crash in between only repeats work, never loses progress (R-1)."""
+        if job.turns:
+            self._dir("ledger")
+            keys = self.covered(job.session_id) | {t.key for t in job.turns}
+            # shortcut: one file per session holding every key; rotate beyond ~50,000 keys
+            _atomic_write(
+                self._ledger(job.session_id), json.dumps({"keys": sorted(keys)})
+            )
+        (self._root / "jobs" / f"{_check_id(job.job_id)}.jsonl").unlink(missing_ok=True)
+
+    def discard(self, job_id: str) -> None:
+        """Drop a job file without recording coverage."""
+        (self._root / "jobs" / f"{_check_id(job_id)}.jsonl").unlink(missing_ok=True)
