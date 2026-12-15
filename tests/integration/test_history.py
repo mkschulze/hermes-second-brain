@@ -224,7 +224,7 @@ def test_mention_twice_gives_one_concept_and_one_mention(
     repo, db, notes, secret_filter
 ):
     notes("n1")
-    name = secret_filter.clean("Umsatzsteuer")
+    name = secret_filter.clean("umsatzsteuer")
     assert repo.add_mention("n1", name)
     assert not repo.add_mention("n1", name)  # IN-06: written, not merely present
     assert count(db, "match $c isa concept; select $c;") == 1
@@ -234,7 +234,7 @@ def test_mention_twice_gives_one_concept_and_one_mention(
 def test_concept_replay_returns_false(repo, db, notes, secret_filter):
     notes("n1")
     notes("n2")
-    name = secret_filter.clean("Vorsteuer")
+    name = secret_filter.clean("vorsteuer")
     assert repo.add_concept(name)
     assert not repo.add_concept(name)
     assert repo.add_mention("n1", name)  # the concept exists, the mention is new

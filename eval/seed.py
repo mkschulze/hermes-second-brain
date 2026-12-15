@@ -10,6 +10,7 @@ from datetime import datetime
 from eval.cache import EmbeddingCache
 from eval.fixtures import Dataset
 from typedb_brain.adapters.typedb.repository import Repository
+from typedb_brain.core.canon import canon_concept
 from typedb_brain.core.identifiers import Origin
 from typedb_brain.core.ports import Embedder
 from typedb_brain.core.secrets import CleanText, FilterRefused, SecretFilter
@@ -39,9 +40,12 @@ def check_clean(ds: Dataset, secret_filter: SecretFilter) -> dict[str, CleanText
             dirty.append(owner)
         else:
             out[text] = cleaned
+    # the repository refuses non-canonical concept names (D-15), so a fixture must not carry one
+    dirty += [n.id for n in ds.notes for c in n.concepts if c != canon_concept(c)]
     if dirty:
         raise ValueError(
-            "the secret filter would change text of: " + ", ".join(sorted(set(dirty)))
+            "the secret filter or concept canon would change text of: "
+            + ", ".join(sorted(set(dirty)))
         )
     return out
 

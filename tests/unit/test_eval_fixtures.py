@@ -311,3 +311,22 @@ def test_policy_mirror_supersession_needs_an_approved_newer_note():
         reviews=(Review("c", "new", Decision.ACCEPTED),),
     )
     assert accepted.exclusion_reason("old") == "superseded"
+
+
+def test_dev_fixture_concepts_are_canonical_and_seed_refuses_others():
+    # D-15: the repository refuses non-canonical names, so the dev fixtures must already carry them
+    import dataclasses
+
+    from eval.seed import check_clean
+    from typedb_brain.core.canon import canon_concept
+    from typedb_brain.core.secrets import SecretFilter
+
+    root = Path(__file__).parent.parent.parent / "eval" / "fixtures" / "dev"
+    ds = fx.load(sorted(root.glob("*.jsonl")))
+    names = {c for n in ds.notes for c in n.concepts}
+    assert names and all(c == canon_concept(c) for c in names)
+    secret_filter = SecretFilter(exact_values=lambda: ())
+    check_clean(ds, secret_filter)
+    bad = dataclasses.replace(ds.notes[0], concepts=("Elster",))
+    with pytest.raises(ValueError):
+        check_clean(Dataset(notes=(bad,)), secret_filter)

@@ -10,12 +10,12 @@ import hashlib
 import logging
 import math
 import time
-import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from typedb.driver import TransactionType, TypeDBDriverException
 
+from ...core.canon import canon_concept
 from ...core.extraction_model import CommitPlan
 from ...core.identifiers import (
     Decision,
@@ -104,12 +104,18 @@ def _vector(value: object, dim: int) -> list[float]:
     return vec
 
 
-def _canon(text: CleanText) -> str:
-    """Concept names are stored lower-case NFKC and stripped, the form recall searches for (WR-02)."""
-    canon = unicodedata.normalize("NFKC", str(text)).lower().strip()
-    if not canon:
-        raise ValueError("concept name must not be empty")
-    return canon
+def _canonical_name(name: CleanText) -> str:
+    """The clean concept name, which must already be canon_concept form (D-15, AR-04).
+
+    Callers fold first, then filter: a masked name ("[REDACTED]") is not canonical and is refused,
+    so a folded credential can never be stored. The message never echoes the name.
+    """
+    text = str(name)
+    if text != canon_concept(text):
+        raise ValueError(
+            "concept name must be canonical: apply canon_concept before SecretFilter.clean"
+        )
+    return text
 
 
 RETRACTED_CONTENT = "[retracted]"
@@ -263,8 +269,8 @@ class Repository:
         return _utc(recorded_at if recorded_at is not None else self._clock())
 
     def add_concept(self, name: str) -> bool:
-        """Insert a concept unless it exists; True when written. The name is folded (_canon)."""
-        row = [{"n": _canon(ensure_clean(name))}]
+        """Insert a concept unless it exists; True when written. The name must be canonical (canon_concept)."""
+        row = [{"n": _canonical_name(ensure_clean(name))}]
 
         def work(q):
             return 0 if q(queries.CONCEPT_EXISTS, row) else q(queries.PUT_CONCEPT, row)
@@ -277,7 +283,7 @@ class Repository:
         False for a replay and for a note that does not exist.
         """
         note_id = parse_id(note_id)
-        name = _canon(ensure_clean(concept_name))
+        name = _canonical_name(ensure_clean(concept_name))
         return self._write(lambda q: _mention_work(q, note_id, name)) > 0
 
     def add_link(
@@ -469,7 +475,8 @@ class Repository:
                 )
             )
             mentions += [
-                (parse_id(n.note_id), _canon(ensure_clean(c))) for c in n.concepts
+                (parse_id(n.note_id), _canonical_name(ensure_clean(c)))
+                for c in n.concepts
             ]
         links = [
             (

@@ -10,6 +10,8 @@ from typedb.driver import TypeDBDriverException
 from typedb_brain.adapters.typedb.connection import OpenProject
 from typedb_brain.adapters.typedb.errors import WriteFailed
 from typedb_brain.adapters.typedb.repository import Repository, run_write
+from typedb_brain.core.canon import canon_concept
+from typedb_brain.core.extraction_model import CommitPlan, PlannedNote
 from typedb_brain.core.identifiers import (
     Decision,
     LinkKind,
@@ -196,15 +198,62 @@ def test_value_errors_in_other_methods(guarded):
         guarded.add_derivation("n1", source_kind=SourceKind.SESSION, source_id="s 1")
 
 
-def test_concept_names_are_folded_at_the_write_boundary():
+def _repo():
     driver = FakeDriver()
-    repo = Repository(driver, OpenProject("test_x", 1, TEST_EMBEDDING))
-    clean = SecretFilter(exact_values=lambda: ()).clean
-    repo.add_concept(clean("  ELSTER "))
-    repo.add_concept(clean("ＴａｘＯｎ"))  # fullwidth: NFKC folds it to ASCII
+    return driver, Repository(driver, OpenProject("test_x", 1, TEST_EMBEDDING))
+
+
+CLEAN_FILTER = SecretFilter(exact_values=tuple).clean
+# a credential shape written in fullwidth characters: only NFKC folding turns it into ASCII
+FULLWIDTH_KEY = "".join(chr(ord(c) + 0xFEE0) for c in "sk-ant-api03-" + "Ab1" * 14)
+
+
+def test_concept_names_must_be_canonical_at_the_write_boundary():
+    driver, repo = _repo()
+    with pytest.raises(ValueError, match="canon_concept") as e:
+        repo.add_concept(CLEAN_FILTER("Elster"))
+    assert "Elster" not in str(e.value)
+    for bad in ("  elster ", "ＴａｘＯｎ"):  # unstripped, fullwidth
+        with pytest.raises(ValueError):
+            repo.add_concept(CLEAN_FILTER(bad))
+    assert driver.queries == []
+    repo.add_concept(CLEAN_FILTER(canon_concept("Elster")))
+    repo.add_concept(CLEAN_FILTER(canon_concept("ＴａｘＯｎ")))
     assert [rows for _, rows in driver.queries] == [[{"n": "elster"}], [{"n": "taxon"}]]
     with pytest.raises(ValueError):
-        repo.add_concept(clean("   "))
+        repo.add_concept(CLEAN_FILTER("   "))
+
+
+def test_add_mention_and_commit_refuse_non_canonical_names_before_any_query():
+    driver, repo = _repo()
+    with pytest.raises(ValueError, match="canon_concept"):
+        repo.add_mention("n1", CLEAN_FILTER("Elster"))
+    planned = PlannedNote(
+        "n1",
+        NoteKind.PROJECT_FACT,
+        CLEAN_FILTER("a fact"),
+        T,
+        Origin.EXTRACTION,
+        concepts=(CLEAN_FILTER("Elster"),),
+    )
+    with pytest.raises(ValueError, match="canon_concept"):
+        repo.commit(CommitPlan(Origin.EXTRACTION, T, notes=(planned,)))
+    assert driver.queries == []
+
+
+def test_a_fullwidth_credential_name_is_masked_then_refused():
+    # AR-04: fold first, so the filter sees the ASCII credential and masks it; the masked name is
+    # not canonical, so nothing (no folded credential either) reaches the wire
+    folded = canon_concept(FULLWIDTH_KEY)
+    assert folded.isascii() and folded.startswith("sk-ant-")
+    masked = CLEAN_FILTER(folded)
+    assert folded not in masked
+    driver, repo = _repo()
+    with pytest.raises(ValueError, match="canon_concept"):
+        repo.add_concept(masked)
+    with pytest.raises(ValueError, match="canon_concept"):
+        repo.add_mention("n1", masked)
+    assert driver.queries == []
 
 
 def test_repository_needs_an_open_project():
