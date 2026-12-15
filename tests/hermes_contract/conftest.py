@@ -140,6 +140,10 @@ def make(hermes_src, scratch_home, monkeypatch):
             fetch_model=fetch,
             **kw,
         )
+        # the breaker's cool-off runs on a clock the test advances, so no test sleeps through a window
+        now = [time.monotonic()]
+        h.provider._breaker._clock = lambda: now[0]
+        h.advance = lambda seconds: now.__setitem__(0, now[0] + seconds)
         h.manager = MemoryManager() if manager else None
         h.init_kwargs = {"platform": "cli", "hermes_home": str(scratch_home)}
         if ctx is not UNSET:

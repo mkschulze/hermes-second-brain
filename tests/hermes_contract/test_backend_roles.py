@@ -104,6 +104,5 @@ def test_shutdown_closes_both_backends_and_never_reopens(make):
     assert all(x.is_closed for x in h.factory.handles)
     opens = h.factory.opens
     assert h.provider.prefetch(QUERY, session_id="s1") == ""
-    h.provider.sync_turn("late", "turn")
-    time.sleep(0.1)
+    h.provider.sync_turn("late", "turn")  # queued, never stored: the writer is gone
     assert h.factory.opens == opens

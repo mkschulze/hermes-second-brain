@@ -79,7 +79,7 @@ def test_a_failed_download_is_reported_once_and_left_to_the_next_session(make, c
         "typedb_brain.model_failed",
     ]
     for _ in range(3):  # prefetch-triggered warm-ups of the same instance
-        time.sleep(0.1)
+        h.advance(0.1)
         h.provider.prefetch(QUERY, session_id="s1")
         join_warmup()
     assert len(fetches(h)) == 1
@@ -104,7 +104,9 @@ def test_prefetch_never_waits_for_the_download(make):
     for _ in range(5):
         start = time.monotonic()
         assert h.manager.prefetch_all(QUERY, session_id="s1") == ""
-        assert time.monotonic() - start < 0.05
+        assert (
+            time.monotonic() - start < 1.0
+        )  # the download is blocked until gate.set()
     gate.set()
     join_warmup()
     assert [e[3] for e in fetches(h)] == ["typedb-brain-warmup"]

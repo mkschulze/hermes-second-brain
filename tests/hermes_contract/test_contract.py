@@ -34,10 +34,10 @@ _MUTABLE_NODES = (
 def test_the_provider_is_abstract_complete_and_starts_no_thread(hermes_src):
     from typedb_brain.hermes_plugin import TypeDBBrainProvider
 
-    before = threading.active_count()
+    before = set(threading.enumerate())
     provider = TypeDBBrainProvider()
     assert provider.name == "typedb_brain"
-    assert threading.active_count() == before
+    assert not set(threading.enumerate()) - before
 
 
 def test_every_overridden_hook_accepts_kwargs(hermes_src):

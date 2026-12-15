@@ -70,9 +70,9 @@ def test_at_most_64_sessions_are_tracked_oldest_first(make):
 @pytest.mark.parametrize("query", ["", "   ", "\n\t"])
 def test_blank_query_starts_nothing(make, query):
     h = make()
-    before = threading.active_count()
+    before = set(threading.enumerate())
     assert h.provider.prefetch(query, session_id="s1") == ""
-    assert h.fake.calls == 0 and threading.active_count() == before
+    assert h.fake.calls == 0 and not set(threading.enumerate()) - before
 
 
 def test_system_prompt_block_is_the_abc_default(hermes_src):
@@ -132,7 +132,9 @@ def test_model_dir_comes_from_the_secret_else_the_default(make, monkeypatch, tmp
 
 # -- fail open (Task 2) ---------------------------------------------------------------------
 
-DEADLINE = 0.3
+DEADLINE = 0.6
+FAST = 0.3  # "not blocked": half the deadline, so a call that waited for it fails; far above scheduling noise
+STALL_MAX = DEADLINE + 1.0  # "bounded": the deadline plus generous slack
 QUERY = "deploy the QUERYMARK brain"
 
 
@@ -153,10 +155,10 @@ def test_hung_recall_is_abandoned_without_a_pile_up(make):
     h = make(deadline_s=DEADLINE, cooloff_s=30.0)
     h.fake.hang = threading.Event()
     out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
-    assert out == "" and took < DEADLINE + 0.25
+    assert out == "" and took < STALL_MAX
     for _ in range(3):
         out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
-        assert out == "" and took < 0.05
+        assert out == "" and took < FAST
     assert h.fake.calls == 1
     assert h.provider._breaker.is_open
 
@@ -167,25 +169,26 @@ def test_one_probe_after_the_cooloff_closes_the_breaker(make):
     h.manager.prefetch_all(QUERY, session_id="s1")
     h.fake.hang.set()
     wait_for(lambda: not h.provider._inflight.locked(), "the abandoned recall")
-    time.sleep(0.25)
+    h.advance(0.25)  # the cool-off window ends
     assert h.manager.prefetch_all(QUERY, session_id="s1") != ""
     assert not h.provider._breaker.is_open
 
 
 def test_bounded_stall_one_per_cooloff_window(make):
-    h = make(deadline_s=DEADLINE, cooloff_s=1.0)
+    h = make(deadline_s=DEADLINE, cooloff_s=30.0)
     h.fake.hang_s = DEADLINE + 0.1
     out, took = timed(h.provider.prefetch, QUERY, session_id="s1")
-    assert out == "" and took <= DEADLINE + 0.25
+    assert out == "" and took < STALL_MAX
     for _ in range(5):
         out, took = timed(h.provider.prefetch, QUERY, session_id="s1")
-        assert out == "" and took < 0.05
+        assert out == "" and took < FAST
     assert h.fake.calls == 1
-    time.sleep(1.1)  # the window ends; hang_s is still set
+    wait_for(lambda: not h.provider._inflight.locked(), "the abandoned recall")
+    h.advance(31)  # the window ends; hang_s is still set
     out, took = timed(h.provider.prefetch, QUERY, session_id="s1")
-    assert out == "" and took <= DEADLINE + 0.25
+    assert out == "" and took < STALL_MAX
     for _ in range(3):
-        assert timed(h.provider.prefetch, QUERY, session_id="s1")[1] < 0.05
+        assert timed(h.provider.prefetch, QUERY, session_id="s1")[1] < FAST
     assert h.fake.calls == 2
     wait_for(lambda: not h.provider._inflight.locked(), "the abandoned recall")
 
@@ -196,7 +199,7 @@ def test_an_abandoned_recall_that_fails_late_drops_its_backend(make):
     h.provider.prefetch(QUERY, session_id="s1")
     wait_for(lambda: h.fake.closed >= 1, "the late failure to close the Backend")
     opens = h.factory.opens
-    time.sleep(0.55)
+    h.advance(0.55)
     h.provider.prefetch(QUERY, session_id="s1")
     assert h.factory.opens == opens + 1
     wait_for(lambda: not h.provider._inflight.locked(), "the abandoned recall")
@@ -207,7 +210,7 @@ def test_a_stopped_server_never_stalls(make):
     h.fake.exc = ReadFailed("CONN")
     for _ in range(5):
         out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
-        assert out == "" and took < 0.05
+        assert out == "" and took < FAST
 
 
 @pytest.mark.parametrize(
@@ -253,7 +256,7 @@ def test_one_down_notice_per_outage(make):
     assert [n.key for n in h.notices] == ["typedb_brain.down"]
     assert h.notices[0].level == "warn"
     h.fake.exc = None
-    time.sleep(0.25)
+    h.advance(0.25)
     assert h.provider.prefetch(QUERY, session_id="s1") != ""
     assert len(h.notices) == 1  # recovery posts nothing
     h.fake.exc = ReadFailed("CONN")
@@ -305,12 +308,12 @@ def test_an_absent_database_is_retried_once_per_cooloff_and_never_created(make):
     assert (
         h.fake.calls == 0 and h.factory.opens == 1
     )  # inside the window: no second attempt
-    time.sleep(0.55)
+    h.advance(0.55)
     assert h.provider.prefetch(QUERY, session_id="s1") == ""
     join_warmup()
     assert h.factory.opens == 2 and len(h.notices) == 1
     h.factory.open_exc = None  # the database now exists
-    time.sleep(0.55)
+    h.advance(0.55)
     h.provider.prefetch(QUERY, session_id="s1")
     join_warmup()
     assert h.provider.prefetch(QUERY, session_id="s1") != ""
@@ -323,15 +326,15 @@ def test_prefetch_is_empty_until_the_embedder_is_ready_then_recovers(make):
     # ... and opened the breaker: no warm-up thread per prompt inside the cool-off window (WR-05)
     for _ in range(3):
         out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
-        assert out == "" and h.provider.recall_status() is None and took < 0.25
+        assert out == "" and h.provider.recall_status() is None and took < FAST
     join_warmup()
     assert len(h.embedder_calls) == 1
-    time.sleep(0.35)
+    h.advance(0.35)
     h.provider.prefetch(QUERY, session_id="s1")  # the window ended: exactly one restart
     join_warmup()
     assert len(h.embedder_calls) == 2
     h.available = True
-    time.sleep(0.35)
+    h.advance(0.35)
     h.provider.prefetch(QUERY, session_id="s1")
     join_warmup()
     assert len(h.embedder_calls) == 3

@@ -117,7 +117,7 @@ def test_blank_turns_are_skipped_and_trivial_ones_stored(make):
     h.provider.sync_turn(FENCE, "\n")
     h.provider.sync_turn("ok", "Done.")
     eps = stored(h)
-    time.sleep(0.05)
+    h.provider._queue.join()  # FIFO: nothing else was queued after "ok"
     assert [e[2] for e in eps] == ["user: ok\n\nassistant: Done."]
 
 
@@ -137,7 +137,8 @@ def test_sync_turn_does_not_wait_on_a_blocked_store(make):
     start = time.perf_counter()
     for i in range(50):
         h.provider.sync_turn(f"u{i}", f"a{i}")
-    assert time.perf_counter() - start < 0.05
+    # the store is blocked for good, so any wait on it would never return: this bound only needs slack
+    assert time.perf_counter() - start < 1.0
     assert h.provider.dropped > 0
 
 
@@ -149,8 +150,7 @@ def test_a_refused_turn_is_dropped_and_counted(make, monkeypatch):
         agent.redact, "redact_for_egress", lambda *a, **k: "[redaction-unavailable]"
     )
     h.provider.initialize("s1", **h.init_kwargs)
-    h.provider.sync_turn("hello", "world")
-    time.sleep(0.05)
+    h.provider.sync_turn("hello", "world")  # refused synchronously, before any queueing
     assert h.provider.refused == 1 and h.fake.episodes == []
 
 
@@ -159,7 +159,7 @@ def test_a_turn_survives_a_store_outage_and_is_stored_once(make):
     h.fake.store_fail_n = 2
     h.provider.sync_turn("u", "a")
     assert len(stored(h)) == 1
-    time.sleep(0.15)
+    h.provider._queue.join()  # the writer is done with the turn: no second store follows
     assert len(h.fake.episodes) == 1
     assert (h.factory.opens, h.fake.closed) == (
         4,
@@ -226,7 +226,7 @@ def test_a_missing_database_is_retried_and_never_created(make):
     assert h.fake.episodes == []
     h.factory.open_exc = None
     assert len(stored(h)) == 1
-    time.sleep(0.15)
+    h.provider._queue.join()
     assert len(h.fake.episodes) == 1
     assert [n.key for n in h.notices] == ["typedb_brain.project"]
 
@@ -291,7 +291,6 @@ def test_shutdown_with_typedb_down_is_bounded_logs_counts_and_leaks_nothing(
     assert not h.provider._writer.is_alive()
     h.factory.open_exc = None
     opens = h.factory.opens
-    time.sleep(0.2)
     assert h.factory.opens == opens and h.fake.episodes == []
 
 
