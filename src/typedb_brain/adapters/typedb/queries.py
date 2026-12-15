@@ -414,3 +414,21 @@ EXCLUDED_SUPERSEDED_BY = (
     "match $n isa note, has note_id == $i; supersession (older: $n, newer: $m); "
     "let $ok in is_approved($m); $m has note_id $by; select $i, $by;"
 )
+
+
+# --- Phase 5 reads (Plan 05-05): extraction coverage, dedup and review. READ transactions; given rows only. ---
+
+NOTE_IDS_PRESENT = "given $i: string; match $n isa note, has note_id == $i; select $i;"
+NOTE_ORIGINS = "given $i: string; match $n isa note, has note_id == $i, has origin $o; select $i, $o;"
+BATCH_STATE_OF = (
+    "given $b: string; "
+    "match $x isa extraction_batch, has batch_key == $b, has extraction_state $st, "
+    "has extraction_attempts $at; select $b, $st, $at;"
+)
+# only batches in state done count as covered (R-1): a pending or failed job covers nothing
+SESSION_COVERAGE = (
+    "given $s: string; "
+    "match $x isa session, has session_id == $s; "
+    'batch_session (session: $x, batch: $y); $y isa extraction_batch, has extraction_state "done", '
+    "has message_key $k; select $s, $k;"
+)

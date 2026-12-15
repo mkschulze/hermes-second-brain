@@ -108,6 +108,22 @@ class _Snapshot:
                 out.setdefault(_value(row, key), set()).add(_value(row, column))
         return out
 
+    def present(self, note_ids: Sequence[str]) -> set[str]:
+        """Which ids exist; retracted and rejected notes count (R-2)."""
+        return set(self._by_id(queries.NOTE_IDS_PRESENT, note_ids, "i", "i"))
+
+    def origins(self, note_ids: Sequence[str]) -> dict[str, str]:
+        found = self._by_id(queries.NOTE_ORIGINS, note_ids, "i", "o")
+        return {k: min(v) for k, v in found.items()}
+
+    def batch_state(self, batch_key: str) -> tuple[str, int] | None:
+        rows = self._rows(queries.BATCH_STATE_OF, [{"b": bindable_key(batch_key)}])
+        return (_value(rows[0], "st"), _value(rows[0], "at")) if rows else None
+
+    def covered_keys(self, session_id: str) -> frozenset[str]:
+        rows = self._rows(queries.SESSION_COVERAGE, [{"s": bindable_key(session_id)}])
+        return frozenset(_value(r, "k") for r in rows)
+
     def concepts_in(self, text: str) -> list[str]:
         rows = self._rows(queries.CONCEPTS_IN_TEXT, [{"q": bindable_text(text)}])
         return sorted({_value(r, "cn") for r in rows})
