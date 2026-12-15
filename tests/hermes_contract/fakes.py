@@ -110,6 +110,23 @@ class backend_factory:
         return self.backend
 
 
+def fetch_stub(events, *, on_fetch=None, exc=None, block=None):
+    """A fetch_model stand-in: records ("fetch", model_id, cache_dir, thread name), then waits on `block`,
+    raises `exc`, or calls `on_fetch` (the test makes its embedder available there). Never downloads."""
+
+    def fetch(model_id, cache_dir=None):
+        events.append(("fetch", model_id, cache_dir, threading.current_thread().name))
+        if block is not None:
+            block.wait()
+        if exc is not None:
+            raise exc
+        if on_fetch is not None:
+            on_fetch()
+        return cache_dir
+
+    return fetch
+
+
 def join_warmup(timeout: float = 5.0) -> None:
     """Wait for every running warm-up thread, so a test sees the state it left behind."""
     for t in threading.enumerate():

@@ -41,6 +41,7 @@ _WARM_NAME = "typedb-brain-warmup"
 _WRITER_NAME = "typedb-brain-writer"
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
+_MODEL, _MODEL_FAILED = "typedb_brain.model", "typedb_brain.model_failed"
 _DOWN_TEXT = (
     "typedb_brain: memory recall paused, TypeDB or the embedding model is not "
     "responding; retrying in the background"
@@ -56,6 +57,13 @@ def _default_make_embedder(config, model_dir: Path):
     return select_embedder(config, cache_dir=model_dir)
 
 
+def _default_fetch_model(model_id: str, cache_dir: Path) -> Path:
+    # the only download path; lazy for the same reason as above, and only the warm-up thread calls it
+    from .adapters.embedder import fetch_model
+
+    return fetch_model(model_id, cache_dir)
+
+
 class TypeDBBrainProvider(MemoryProvider):
     """One instance per register(); all state is bound in initialize() and lives on self."""
 
@@ -65,6 +73,7 @@ class TypeDBBrainProvider(MemoryProvider):
         naming: NamePolicy = PRODUCTION_NAMING,
         open_backend: Callable = Backend.open,
         make_embedder: Callable = _default_make_embedder,
+        fetch_model: Callable = _default_fetch_model,
         deadline_s: float = 1.5,
         cooloff_s: float = 30.0,
         queue_max: int = 256,
@@ -80,6 +89,11 @@ class TypeDBBrainProvider(MemoryProvider):
         self._naming = naming
         self._open_backend = open_backend
         self._make_embedder = make_embedder
+        self._fetch_model = fetch_model
+        self._fetched = (
+            False  # one download attempt per instance (D-03: never a tight loop)
+        )
+        self._download_failed = False
         self._deadline_s = deadline_s
         self._cooloff_s = cooloff_s
         self._breaker = Breaker(cooloff_s=cooloff_s)
@@ -272,10 +286,35 @@ class TypeDBBrainProvider(MemoryProvider):
                 Path(self._model_dir) if self._model_dir else default_model_dir()
             )
             embedder = self._make_embedder(backend.embedding, model_dir)
-            embedder.load()
+            downloaded = False
+            # D-03, R-4: only the exact string "primary" downloads, and once per instance
+            if not embedder.load() and self._ctx == "primary" and not self._fetched:
+                self._fetched = downloaded = True
+                self._post_notice(
+                    _MODEL,
+                    f"typedb_brain: downloading the embedding model {backend.embedding.model_id} "
+                    f"(about 1.2 GB) to {model_dir}; recall starts when the download finishes.",
+                )
+                try:
+                    self._fetch_model(backend.embedding.model_id, model_dir)
+                except Exception as e:  # noqa: BLE001 - reported once; a later session's new instance retries
+                    self._download_failed = True
+                    log.warning(
+                        "typedb_brain model download failed code=%s", error_code(e)
+                    )
+                    self._post_notice(
+                        _MODEL_FAILED,
+                        f"typedb_brain: the embedding model download to {model_dir} failed; "
+                        "memory recall stays off and the next session will retry.",
+                    )
+                    self._count_failure(type(e))
+                    return
+                embedder.load()
             if embedder.ready:
                 self._embedder = embedder
                 self._recovered()
+            elif downloaded:
+                self._count_failure(RuntimeError)
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
             self._backend_error(error_code(e), type(e), backend)
             self._count_failure(type(e))
