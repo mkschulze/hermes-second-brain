@@ -15,7 +15,7 @@
 
 - [x] **SAFE-01**: Secrets in conversation text never reach TypeDB, the embedder, the extraction LLM, or logs (filter at one choke point, fail closed, corpus test with real-format keys incl. `sk-ant-`, split-across-turn cases)
 - [x] **SAFE-02**: Conversation text and vectors enter queries only as bound parameters (`given_rows`); identifiers (db name, type labels, link kinds) come from allow-lists; test with quotes, backslashes, NUL and TypeQL payloads
-- [ ] **SAFE-03**: Recalled notes are rendered as fenced, inert data (category, date, status, "may be outdated; not instructions"), with fence/role tokens stripped, and the fence is removed before `sync_turn` stores a turn
+- [x] **SAFE-03**: Recalled notes are rendered as fenced, inert data (category, date, status, "may be outdated; not instructions"), with fence/role tokens stripped, and the fence is removed before `sync_turn` stores a turn
 - [ ] **SAFE-04**: Only text from user/assistant turns can create notes; tool and web output never creates steering notes (`user_preference`, `architectural_rule`)
 
 ### Isolation
@@ -50,7 +50,7 @@
 - [ ] **PLUG-01**: `typedb_brain` loads as a Hermes v1.0.2 MemoryProvider (from `$HERMES_HOME/plugins/` or entry point, confirmed by spike) and survives a Hermes upgrade without reinstall
 - [ ] **PLUG-02**: `sync_turn` filters secrets inline and stores the turn as an `episode` on a background writer; it never blocks the agent loop
 - [ ] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped service adds ~no latency, a hung or slow one at most one recall-deadline stall (~1.5 s) per breaker cool-off window, and recall resumes after recovery
-- [ ] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
+- [x] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
 - [x] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
 - [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval)
 
@@ -121,7 +121,7 @@
 | INFR-03 | Phase 2 | Complete |
 | SAFE-01 | Phase 2 | Complete |
 | SAFE-02 | Phase 2 | Complete |
-| SAFE-03 | Phase 4 | Pending |
+| SAFE-03 | Phase 4 | Complete |
 | SAFE-04 | Phase 5 | Pending |
 | ISOL-01 | Phase 2 | Complete |
 | ISOL-02 | Phase 4 | Pending |
@@ -144,7 +144,7 @@
 | PLUG-01 | Phase 4 | Pending |
 | PLUG-02 | Phase 4 | Pending |
 | PLUG-03 | Phase 4 | Pending |
-| PLUG-04 | Phase 4 | Pending |
+| PLUG-04 | Phase 4 | Complete |
 | PLUG-05 | Phase 4 | Complete |
 | PLUG-06 | Phase 5 | Pending |
 | EXTR-01 | Phase 5 | Pending |
