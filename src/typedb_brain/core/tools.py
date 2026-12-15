@@ -6,7 +6,7 @@ Schema dicts are built per call, so no mutable state lives at module level.
 import re
 from collections.abc import Sequence
 
-from ..extraction.schema import _CLAUSE_END, _STOPWORDS, _negated, _words
+from ..extraction.schema import backed_by_user
 from .identifiers import LinkKind, NoteKind
 
 TOOL_NAMES = (
@@ -121,28 +121,10 @@ def tool_schemas() -> list[dict]:
     ]
 
 
-def supported_by(
-    text: str, recent_user_turns: Sequence[str], *, min_share: float = 0.6
-) -> bool:
-    """True when the user's own recent words back `text`: word-bounded coverage plus polarity.
+def supported_by(text: str, recent_user_turns: Sequence[str]) -> bool:
+    """True when the user's own recent words back `text`: the extraction steering gate's rule (SAFE-04).
 
-    Uses the extraction validator's tokenizer, stopwords and negation test (extraction/schema.py).
-    At least min_share of the text's content words (3+ characters) must occur in the union of the
-    turns, and every turn clause that shares two content words with the text must have its polarity.
-
-    shortcut: no stemming (a paraphrase with other word forms is downgraded to a candidate, the safe
-    side); upgrade if users see too many candidates.
+    At most one content word the user did not say, a word-bounded contiguous run in one turn, and the
+    polarity of its clause; see extraction.schema.backed_by_user.
     """
-    content = {w for w in _words(text) if len(w) >= 3 and w not in _STOPWORDS}
-    if len(content) < 2:
-        return False
-    heard: set[str] = set()
-    polarity: list[bool] = []
-    for turn in recent_user_turns:
-        heard.update(_words(turn))
-        for clause in _CLAUSE_END.split(turn):
-            if len(content & set(_words(clause))) >= 2:
-                polarity.append(_negated(clause))
-    if len(content & heard) / len(content) < min_share:
-        return False
-    return bool(polarity) and all(p == _negated(text) for p in polarity)
+    return backed_by_user(text, recent_user_turns)

@@ -177,13 +177,15 @@ def _locate(quote: list[str], turn_text: str) -> tuple[str, str] | None:
     for i in range(len(words) - n + 1):
         if words[i : i + n] == quote:
             start, end = spans[i][1], spans[i + n - 1][2]
-            marks = list(_CLAUSE_END.finditer(turn_text))
-            lo = max((m.end() for m in marks if m.end() <= start), default=0)
-            hi = min(
-                (m.start() for m in marks if m.start() >= end), default=len(turn_text)
-            )
-            return turn_text[start:end], turn_text[lo:hi]
+            return turn_text[start:end], _clause(turn_text, start, end)
     return None
+
+
+def _clause(turn_text: str, start: int, end: int) -> str:
+    marks = list(_CLAUSE_END.finditer(turn_text))
+    lo = max((m.end() for m in marks if m.end() <= start), default=0)
+    hi = min((m.start() for m in marks if m.start() >= end), default=len(turn_text))
+    return turn_text[lo:hi]
 
 
 def _quote_supports(quote: str, clause: str, text: str) -> bool:
@@ -202,6 +204,42 @@ def _quote_supports(quote: str, clause: str, text: str) -> bool:
     if len(content) <= 2:
         return len(supported) == len(content)
     return len(supported) >= max(1, len(content) - MAX_UNSUPPORTED_TOKENS)
+
+
+def backed_by_user(text: str, user_turns: Sequence[str]) -> bool:
+    """memory_remember's steering gate: the extraction gate's rule (SAFE-04) without a model-chosen quote.
+
+    True when some user turn holds a contiguous, word-bounded run of words that covers all but at most
+    MAX_UNSUPPORTED_TOKENS of the text's content words and has its polarity (_quote_supports). The run
+    starts at a content word and ends as soon as it covers enough and is long enough.
+
+    shortcut: the run is at most 3x the text's length in words and only the first sufficient run per
+    start word is judged; a paraphrase or a scattered match is a candidate, the safe side.
+    """
+    note_words = _words(text)
+    content = {w for w in note_words if w not in _STOPWORDS}
+    if len(content) < 2:
+        return False
+    need = len(content) if len(content) <= 2 else len(content) - MAX_UNSUPPORTED_TOKENS
+    reach = 3 * len(note_words) + 6
+    for turn in user_turns:
+        spans = _spans(turn)
+        for i, (word, start, _) in enumerate(spans):
+            if word not in content:
+                continue
+            seen: set[str] = set()
+            for j in range(i, min(len(spans), i + reach)):
+                if spans[j][0] in content:
+                    seen.add(spans[j][0])
+                if len(seen) < need or j - i + 1 < MIN_QUOTE_TOKENS:
+                    continue
+                quote = turn[start : spans[j][2]]
+                if len(norm_text(quote)) < MIN_QUOTE_CHARS:
+                    continue
+                if _quote_supports(quote, _clause(turn, start, spans[j][2]), text):
+                    return True
+                break
+    return False
 
 
 _LABELS = {
