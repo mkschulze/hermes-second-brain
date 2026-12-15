@@ -107,6 +107,17 @@ def test_the_commit_runs_on_the_writer_and_reads_on_the_extract_role(make):
     assert {(r, t) for r, _, t in reads} == {("extract", "typedb-brain-extract")}
 
 
+def test_a_second_session_with_the_same_text_gets_its_own_job_and_derivation(make):
+    h, llm = llm_provider(make, replies=(GOOD, GOOD))
+    h.manager.on_session_end(conversation())
+    wait_for(lambda: h.fake.graph.notes and not jobs(h), "the first extraction")
+    h.provider.on_session_switch("s2", parent_session_id="s1", reset=True)
+    h.manager.on_session_end(conversation())
+    wait_for(lambda: len(llm.calls) == 2 and not jobs(h), "the second session's job")
+    assert len(h.fake.graph.notes) == 1  # the exact tier: no second note
+    assert len(h.fake.graph.batches) == 2  # one batch marker per session's job
+
+
 def test_the_same_session_end_twice_changes_nothing(make):
     h, llm = llm_provider(make)
     h.manager.on_session_end(conversation())

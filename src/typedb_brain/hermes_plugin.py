@@ -1308,7 +1308,7 @@ class TypeDBBrainProvider(MemoryProvider):
                 keys = [t.key for t in window]
                 self._submit(
                     Job(
-                        job_id_for(self._slug, EXTRACTION_VERSION, keys),
+                        job_id_for(self._slug, EXTRACTION_VERSION, keys, sid),
                         "window",
                         self._slug,
                         sid,
