@@ -15,6 +15,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - ✓ Own TypeDB container (127.0.0.1:1760 gRPC, 1761 HTTP, digest-pinned, named volume) and own non-admin TypeDB user; admin password rotated — Phase 1
 - ✓ Driver facts the schema and recall rely on are proven by tests (`docs/driver-facts.md`, F1-F24) — Phase 1
 - ✓ Safety kernel: secret filter (one `CleanText` choke point, fail closed), bound values, allow-listed identifiers; one database per project via `brain init`; schema v1 with versioned migrations; bitemporal history; export/restore (native + JSONL) with RC-bump runbook — Phase 2
+- ✓ Recall engine over fixtures: vector (exact two-stage S1) + concept + 1-2 hop expansion, RRF and recency/staleness/link factors, absolute floor, budget, trace; policy as schema functions (migration 0002); local fastembed default (google/embeddinggemma-300m), hosted providers refused until an adapter exists; `brain recall --trace`; eval harness with 112-query dev set, cross-project canary (0 leaks), sealed 80-query heldout (never run); dev baseline hit@5 0.8163, heldout target 0.7163 — Phase 3
 
 ### Active
 
@@ -122,6 +123,11 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | Secret filter: tighter matching for ambiguous text, explicit `password=`/`secret:` values (8+ chars) always masked; credentials only (no PII) | D-04 + amendment (user, 2026-12-14) | ✓ Phase 2 |
 | Secret-filter findings triaged: realistic leaks fixed, contrived variants logged as known limits | 7 rounds of automated review findings | ✓ Policy from 2026-12-14 |
 | Parallel waves in git worktrees (`worktree.baseRef: head`) | Repo has no origin | ✓ Phase 2 |
+| Default embedder `google/embeddinggemma-300m` (Gemma terms) over `jina-embeddings-v2-base-de` (Apache-2.0) | Dev tie at each model's chosen floors (hit@5 0.83 vs 0.80, McNemar p=0.65); gemma better on paraphrase and cross-lingual | ✓ User decision 2026-12-15 (Phase 3) |
+| Heldout target = dev baseline hit@5 point estimate minus 10 points | User decision in Phase 3 discuss | ✓ `eval/target.toml` 0.7163 (re-checked after WR-01 re-baseline) |
+| Heldout sealed as out-of-tree plaintext + in-repo manifest hash; Phase 3 has no heldout run path | Avoids a passphrase prompt; guards accidental reads, not an adversary | ✓ Phase 3 (Claude's discretion) |
+| Recall policy as TypeDB schema functions, applied in a stage after the vector search | Same-stage policy flips the planner to the lossy ANN path | ✓ Phase 3 (S1 parity vs numpy at 4k notes) |
+| Supersession counts only if the newer note is approved (not candidate/rejected/retracted) | A chain a<-b<-c must hide a | ✓ Phase 3 (RECL-03 reworded) |
 
 ## Evolution
 
@@ -141,4 +147,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-14 after Phase 2*
+*Last updated: 2026-12-15 after Phase 3*

@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 3
-current_phase_name: Recall Engine & Dev Baseline
-status: executing
-stopped_at: Phase 2 complete, ready to plan Phase 03
-last_updated: "2026-12-14T23:06:20.351Z"
+current_phase: 04
+current_phase_name: Hermes Plugin Read Path
+status: planning
+stopped_at: Phase 3 complete, ready to plan Phase 04
+last_updated: "2026-12-15T07:25:13.665Z"
 last_activity: 2026-12-15
-last_activity_desc: Phase 3 execution started
-state_head: 6f2d93a843b12ebb73f27406e82965fbf0627f6a
+last_activity_desc: Phase 3 complete, transitioned to Phase 04
+state_head: 283de4dbc297c48eeaa17e1e8f783494c58ca9a0
 progress:
   total_phases: 6
-  completed_phases: 2
+  completed_phases: 3
   total_plans: 23
-  completed_plans: 10
-  percent: 33
+  completed_plans: 23
+  percent: 50
 ---
 
 # Project State
@@ -29,17 +29,17 @@ See: .planning/PROJECT.md (updated 2026-12-13)
 
 ## Current Position
 
-Phase: 3 (Recall Engine & Dev Baseline) — EXECUTING
-Plan: 1 of 13
-Status: Executing Phase 3
-Last activity: 2026-12-15 — Phase 3 execution started
+Phase: 04 — Hermes Plugin Read Path
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-15 — Phase 3 complete, transitioned to Phase 04
 
-Progress: [███░░░░░░░] 33%
+Progress: [█████░░░░░] 50%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 10
+- Total plans completed: 23
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -49,6 +49,7 @@ Progress: [███░░░░░░░] 33%
 |-------|-------|-------|----------|
 | 1 | 4 | - | - |
 | 2 | 6 | - | - |
+| 3 | 13 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -87,8 +88,10 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 3/5]: Embedder input (Phase 3) and extractor input (Phase 5) must go through `ensure_clean`/`SecretFilter` (02-VERIFICATION flag).
-- [Phase 4]: `sync_turn` must pass a rolling tail to `clean_window` so keys split across turns are caught; prefetch read-path driver errors need the code-only wrapper like `run_write` (02-SECURITY follow-ups).
+- [Phase 5]: Extractor input must go through `ensure_clean`/`SecretFilter` (embedder input done in Phase 3). Before the extractor writes concept names: fold before cleaning (`canon_concept()` before `SecretFilter.clean`; 03-SECURITY AR-04).
+- [Phase 4]: `prefetch` must absorb `EmbedderNotReady`, `ValueError` and `ReadFailed` from `RecallEngine.recall` (03-REVIEW IN-07); any recall cache keyed by database name (ISOL-03 assumption). Read-path code-only error wrapping exists (`ReadFailed`).
+- [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
+- [Phase 4]: `sync_turn` must pass a rolling tail to `clean_window` so keys split across turns are caught; the prefetch read path reuses `ReadFailed` from Phase 3 (02-SECURITY follow-ups).
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
 - [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
@@ -105,5 +108,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-14
-Stopped at: Phase 2 complete, ready to plan Phase 03
+Stopped at: Phase 3 complete, ready to plan Phase 04
 Resume file: None
