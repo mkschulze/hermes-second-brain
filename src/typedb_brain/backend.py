@@ -18,10 +18,11 @@ from .infra.settings import Settings, connect
 
 log = logging.getLogger(__name__)
 
-# A hung server costs one attempt at most this long to a new connection and about twice that to a
-# call on an open one (driver-facts F23). The read Backend (recall, warm-up) must fail inside the
-# provider's 1.5 s recall deadline, so twice its timeout stays below that (WR-04); the write Backend
-# only serves the background writer and may wait longer.
+# A hung server costs one attempt at most this long to a new connection, and this plus a fixed ~2 s to
+# a call on an open one (measured 04-REVIEW-FIX: 0.65 s -> 2.65 s, 1 s -> 3.0 s, 2 s -> 4.0 s). The
+# provider's 1.5 s recall deadline therefore always fires first on a hung open connection (F-A is
+# inherent); a short read timeout only shortens how long the abandoned recall thread holds its guard.
+# The write Backend only serves the background writer and may wait longer.
 RECALL_TIMEOUT_MS = 650
 WRITE_TIMEOUT_MS = 5000
 

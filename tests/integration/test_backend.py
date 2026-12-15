@@ -141,7 +141,8 @@ def test_hung_server_raises_within_the_deadlines(
         start = time.monotonic()
         with pytest.raises(BrainError):
             first.recall(embedder, request())
-        assert time.monotonic() - start < 2 * budget + 1
+        # measured: timeout + a fixed ~2 s on an open connection (not twice the timeout)
+        assert time.monotonic() - start < budget + 2 + 1
         start = time.monotonic()
         with pytest.raises(ReadFailed):
             Backend.open(via, TEST_NAMING, project_slug)

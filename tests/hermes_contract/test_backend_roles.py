@@ -35,8 +35,8 @@ def test_each_role_opens_its_own_backend_with_its_own_timeout(make):
     assert read is not write
     assert (read.timeout_ms, write.timeout_ms) == (RECALL_TIMEOUT_MS, WRITE_TIMEOUT_MS)
     assert (
-        RECALL_TIMEOUT_MS * 2 < 1500
-    )  # an open connection can take twice the timeout: inside the deadline
+        RECALL_TIMEOUT_MS < 1000
+    )  # a short read timeout shortens the abandoned recall's guard hold
 
 
 def test_a_recall_failure_does_not_close_the_writers_backend(make):
