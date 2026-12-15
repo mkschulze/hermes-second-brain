@@ -96,7 +96,7 @@ def test_config_validation_and_for_model(monkeypatch):
     assert ReconcileConfig.for_model("unknown/model") == CFG
     monkeypatch.setattr(rc, "CALIBRATED_THRESHOLDS", {"m": (0.9, 0.5)})
     got = ReconcileConfig.for_model("m")
-    assert (got.t_dup, got.t_rel, got.second_opinion) == (0.9, 0.5, False)
+    assert (got.t_dup, got.t_rel) == (0.9, 0.5)
     for bad in (
         {"t_dup": 0.5, "t_rel": 0.6},
         {"t_dup": float("nan")},
@@ -104,7 +104,6 @@ def test_config_validation_and_for_model(monkeypatch):
         {"t_rel": 0.0},
         {"neighbours": 0},
         {"max_supersede_per_window": True},
-        {"second_opinion": 1},
     ):
         with pytest.raises(ValueError):
             ReconcileConfig(**bad)
@@ -230,7 +229,6 @@ def test_gate_all_pass():
         {"evidence_quote": "we"},  # too short to be evidence
         {"draft_valid_from": T0 - timedelta(days=1)},
         {"applied": 3},
-        {"cfg": ReconcileConfig(second_opinion=True)},
     ],
 )
 def test_gate_each_failure_downgrades_to_contradicts(change):
@@ -241,20 +239,6 @@ def test_gate_quote_must_come_from_a_user_turn_not_assistant():
     # the caller passes user turns only; a quote that occurs only in an assistant turn is absent here
     assistant_only = {**GATE, "user_turns": ["please check the port"]}
     assert gate_supersede(**assistant_only) == "contradicts"
-
-
-def test_gate_second_opinion():
-    on = ReconcileConfig(second_opinion=True)
-    assert gate_supersede(**{**GATE, "cfg": on, "second_opinion": True}) == "supersedes"
-    assert (
-        gate_supersede(**{**GATE, "cfg": on, "second_opinion": False}) == "contradicts"
-    )
-    assert (
-        gate_supersede(**{**GATE, "cfg": on, "second_opinion": None}) == "contradicts"
-    )
-    assert (
-        gate_supersede(**{**GATE, "second_opinion": False}) == "supersedes"
-    )  # off: ignored
 
 
 def test_schema_has_only_allowed_keywords_and_no_reasoning_field():

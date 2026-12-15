@@ -125,14 +125,13 @@ class _Cand:
     near: list[Neighbour]
 
 
-def _item(c: _Cand, job: Job, *, reverse: bool = False) -> ReconcileItem:
-    near = c.near[::-1] if reverse else c.near
+def _item(c: _Cand, job: Job) -> ReconcileItem:
     return ReconcileItem(
         c.text,
         c.draft.category.value,
         tuple(
             ShownNeighbour(n.content, n.kind, n.status, n.valid_from.date().isoformat())
-            for n in near
+            for n in c.near
         ),
     )
 
@@ -279,26 +278,6 @@ def run_job(
         if not isinstance(first, dict):
             return first
         decisions = parse_reconcile(first, [len(c.near) for c in middle])
-        confirmed = set()
-        if cfg.second_opinion:
-            asked = [i for i, d in decisions.items() if d.decision == "supersedes"]
-            if asked:
-                reversed_items = [_item(middle[i], job, reverse=True) for i in asked]
-                second = _reconcile(llm, reversed_items)
-                if isinstance(second, Disabled):
-                    return second
-                if isinstance(second, dict):
-                    again = parse_reconcile(
-                        second, [len(r.neighbours) for r in reversed_items]
-                    )
-                    for n, i in enumerate(asked):
-                        d, rev = again[n], middle[i].near[::-1]
-                        if (
-                            d.decision == "supersedes"
-                            and rev[d.target - 1].note_id
-                            == middle[i].near[decisions[i].target - 1].note_id
-                        ):
-                            confirmed.add(i)
         user_turns = [t.text for t in turns if t.role == "user"]
         applied = 0
         for i, c in enumerate(middle):
@@ -325,7 +304,6 @@ def run_job(
                     user_turns=user_turns,
                     applied=applied,
                     cfg=cfg,
-                    second_opinion=i in confirmed,
                 )
                 if kind == "supersedes":
                     applied += 1

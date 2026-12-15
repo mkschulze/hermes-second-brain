@@ -10,7 +10,6 @@ eval/results/reconcile-v1.json.
 """
 
 import argparse
-import dataclasses
 import hashlib
 import json
 import math
@@ -209,8 +208,14 @@ def validate(pairs: list[Pair], responses: dict[str, Response]) -> list[str]:
     return bad
 
 
-def _final(pair: Pair, resp: Response, cfg: ReconcileConfig) -> tuple[str, str]:
-    """(model label, label after the gates) with the pipeline's own functions."""
+def _final(
+    pair: Pair, resp: Response, cfg: ReconcileConfig, second_opinion: bool
+) -> tuple[str, str]:
+    """(model label, label after the gates) with the pipeline's own functions.
+
+    The second opinion is measured here only: the pipeline does not run it (05-REVIEW WR-09), so a
+    supersede it would not confirm is downgraded to contradicts after the gates, as the old gate did.
+    """
     obj = {
         "decisions": [
             {
@@ -224,12 +229,11 @@ def _final(pair: Pair, resp: Response, cfg: ReconcileConfig) -> tuple[str, str]:
     got = parse_reconcile(obj, shown=[1])[0]
     if got.decision != "supersedes":
         return got.decision, got.decision
-    second = None
-    if resp.second is not None:
-        second = (
-            resp.second.get("decision") == "supersedes"
-            and resp.second.get("target") == got.target
-        )
+    confirmed = (
+        resp.second is not None
+        and resp.second.get("decision") == "supersedes"
+        and resp.second.get("target") == got.target
+    )
     final = gate_supersede(
         draft_category=pair.new.category,
         target_category=pair.existing.category,
@@ -239,17 +243,18 @@ def _final(pair: Pair, resp: Response, cfg: ReconcileConfig) -> tuple[str, str]:
         user_turns=pair.user_turns,
         applied=0,  # counted per pair here, so the per-window cap never binds
         cfg=cfg,
-        second_opinion=second,
     )
+    if second_opinion and not confirmed and final == "supersedes":
+        final = "contradicts"
     return got.decision, final
 
 
-def _llm_stage(pairs, responses, cfg) -> dict:
+def _llm_stage(pairs, responses, cfg, second_opinion: bool) -> dict:
     labels = [*(g for g in GOLDS if g != "new"), "add"]
     confusion = {g: dict.fromkeys(labels, 0) for g in GOLDS}
     raw_fp = fp = tp = missed = 0
     for p in pairs:
-        model, final = _final(p, responses[p.id], cfg)
+        model, final = _final(p, responses[p.id], cfg, second_opinion)
         confusion[p.gold][final] += 1
         if p.gold == "supersedes":
             tp += final == "supersedes"
@@ -260,7 +265,7 @@ def _llm_stage(pairs, responses, cfg) -> dict:
     n_sup = sum(p.gold == "supersedes" for p in pairs)
     n_other = len(pairs) - n_sup
     return {
-        "second_opinion": cfg.second_opinion,
+        "second_opinion": second_opinion,
         "confusion": confusion,
         "raw_false_supersede_rate": round(raw_fp / n_other, 4),
         "false_supersede_rate": round(fp / n_other, 4),
@@ -310,13 +315,11 @@ def _bands(pairs, scores: dict[str, float], cfg: ReconcileConfig) -> dict:
 def score(
     pairs, responses, cfg: ReconcileConfig, scores: dict[str, float] | None = None
 ) -> dict:
-    off = dataclasses.replace(cfg, second_opinion=False)
-    on = dataclasses.replace(cfg, second_opinion=True)
     out = {
         "reconcile_version": RECONCILE_VERSION,
         "n_pairs": len(pairs),
-        "second_opinion_off": _llm_stage(pairs, responses, off),
-        "second_opinion_on": _llm_stage(pairs, responses, on),
+        "second_opinion_off": _llm_stage(pairs, responses, cfg, False),
+        "second_opinion_on": _llm_stage(pairs, responses, cfg, True),
     }
     if scores is not None:
         out["bands"] = _bands(pairs, scores, cfg)

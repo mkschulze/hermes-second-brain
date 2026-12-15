@@ -184,7 +184,7 @@ def test_calibrated_result_records_provenance_and_the_second_opinion_default(dat
     pairs, responses = data
     off = ev.score(pairs, responses, ReconcileConfig(), None)["second_opinion_off"]
     assert d["llm_stage"]["second_opinion_off"] == off
-    assert d["second_opinion"]["default"] is ReconcileConfig().second_opinion
+    assert d["second_opinion"]["default"] is False  # the pipeline does not run it
     assert (
         d["bands"]["duplicate_precision"] is None
         or d["bands"]["duplicate_precision"] >= 0.99

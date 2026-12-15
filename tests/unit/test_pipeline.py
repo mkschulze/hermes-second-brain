@@ -415,21 +415,6 @@ def test_a_passing_supersede_replaces_the_target():
     assert g.commit(out.plan) and not g.is_recallable(old)
 
 
-@pytest.mark.parametrize(("second", "applied"), [("supersedes", 1), ("add", 0)])
-def test_second_opinion_must_agree_before_a_supersede(second, applied):
-    g = FakeGraph()
-    seed(g, OLDER, vec(1.0))
-    cfg = ReconcileConfig(second_opinion=True)
-    again = (
-        rec(("supersedes", 1, "x")) if second == "supersedes" else rec(("add", 0, ""))
-    )
-    llm = RecordedLlm(
-        [reply(pn(NEW)), rec(("supersedes", 1, "lives on port 1760")), again]
-    )
-    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}), cfg=cfg)
-    assert len(llm.calls) == 3 and len(out.plan.supersessions) == applied
-
-
 def test_every_supersession_comes_from_the_gate():
     path = Path(__file__).parents[2] / "src/typedb_brain/extraction/pipeline.py"
     src = path.read_text().split("def run_mirror")[0]  # run_job only

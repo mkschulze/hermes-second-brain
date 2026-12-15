@@ -100,7 +100,6 @@ class ReconcileConfig:
     t_rel: float = 0.65
     neighbours: int = 5
     max_supersede_per_window: int = 3
-    second_opinion: bool = False
 
     def __post_init__(self) -> None:
         _finite(self.t_dup, "t_dup")
@@ -111,8 +110,6 @@ class ReconcileConfig:
             v = getattr(self, name)
             if type(v) is not int or v < 1:
                 raise ValueError(f"{name} must be an int >= 1")
-        if type(self.second_opinion) is not bool:
-            raise ValueError("second_opinion must be a bool")
 
     @classmethod
     def for_model(cls, model_id: str) -> "ReconcileConfig":
@@ -266,7 +263,6 @@ def gate_supersede(
     user_turns: Sequence[str],
     applied: int,
     cfg: ReconcileConfig,
-    second_opinion: bool | None = None,
 ) -> str:
     """D-14: "supersedes" only if every gate passes, else "contradicts" (both notes stay, T-05-16)."""
     quote = evidence_quote.strip()
@@ -276,6 +272,5 @@ def gate_supersede(
         and any(quote in turn for turn in user_turns)
         and draft_valid_from >= target_valid_from
         and applied < cfg.max_supersede_per_window
-        and (not cfg.second_opinion or second_opinion is True)
     )
     return "supersedes" if ok else "contradicts"
