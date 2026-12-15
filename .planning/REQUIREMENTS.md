@@ -21,7 +21,7 @@
 ### Isolation
 
 - [x] **ISOL-01**: Each project uses its own database `hermes_memory_<slug>`, created only by `brain init`; the plugin never creates databases
-- [ ] **ISOL-02**: Project comes from the explicit `memory.project` key (strict slug); when missing or invalid, `is_available()` returns false and Hermes runs without memory
+- [x] **ISOL-02**: Project comes from the explicit `memory.project` key (strict slug); when missing or invalid, `is_available()` returns false and Hermes runs without memory
 - [x] **ISOL-03**: A cross-project canary test proves a note stored in project A is never recalled in project B
 
 ### Storage & Schema
@@ -37,7 +37,7 @@
 
 ### Recall
 
-- [ ] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
+- [x] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
 - [x] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
 - [x] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself approved: not a pending candidate, not rejected, not retracted)
 - [x] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
@@ -47,9 +47,9 @@
 
 ### Plugin
 
-- [ ] **PLUG-01**: `typedb_brain` loads as a Hermes v1.0.2 MemoryProvider (from `$HERMES_HOME/plugins/` or entry point, confirmed by spike) and survives a Hermes upgrade without reinstall
-- [ ] **PLUG-02**: `sync_turn` filters secrets inline and stores the turn as an `episode` on a background writer; it never blocks the agent loop
-- [ ] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped service adds ~no latency, a hung or slow one at most one recall-deadline stall (~1.5 s) per breaker cool-off window, and recall resumes after recovery
+- [x] **PLUG-01**: `typedb_brain` loads as a Hermes v1.0.2 MemoryProvider (from `$HERMES_HOME/plugins/` or entry point, confirmed by spike) and survives a Hermes upgrade without reinstall
+- [x] **PLUG-02**: `sync_turn` filters secrets inline and stores the turn as an `episode` on a background writer; it never blocks the agent loop
+- [x] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped service adds ~no latency, a hung or slow one at most one recall-deadline stall (~1.5 s) per breaker cool-off window, and recall resumes after recovery
 - [x] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
 - [x] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
 - [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval)
@@ -124,7 +124,7 @@
 | SAFE-03 | Phase 4 | Complete |
 | SAFE-04 | Phase 5 | Pending |
 | ISOL-01 | Phase 2 | Complete |
-| ISOL-02 | Phase 4 | Pending |
+| ISOL-02 | Phase 4 | Complete |
 | ISOL-03 | Phase 3 | Complete |
 | STOR-01 | Phase 2 | Complete |
 | STOR-02 | Phase 2 | Complete |
@@ -134,16 +134,16 @@
 | STOR-06 | Phase 2 | Complete |
 | STOR-07 | Phase 5 | Pending |
 | STOR-08 | Phase 6 | Pending |
-| RECL-01 | Phase 4 | Pending |
+| RECL-01 | Phase 4 | Complete |
 | RECL-02 | Phase 3 | Complete |
 | RECL-03 | Phase 3 | Complete |
 | RECL-04 | Phase 3 | Complete |
 | RECL-05 | Phase 3 | Complete |
 | RECL-06 | Phase 3 | Complete |
 | RECL-07 | Phase 3 | Complete |
-| PLUG-01 | Phase 4 | Pending |
-| PLUG-02 | Phase 4 | Pending |
-| PLUG-03 | Phase 4 | Pending |
+| PLUG-01 | Phase 4 | Complete |
+| PLUG-02 | Phase 4 | Complete |
+| PLUG-03 | Phase 4 | Complete |
 | PLUG-04 | Phase 4 | Complete |
 | PLUG-05 | Phase 4 | Complete |
 | PLUG-06 | Phase 5 | Pending |
