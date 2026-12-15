@@ -356,27 +356,42 @@ _BUCKETS = {
 }
 
 
+def _parse_bytes(data: bytes, label: str, buckets: dict[str, list]) -> None:
+    try:
+        raw = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise FixtureError(label, 0, "unreadable or not UTF-8") from None
+    seen = 0
+    for n, line in enumerate(raw.split("\n"), 1):
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            raise FixtureError(label, n, "invalid JSON") from None
+        rec = _parse(obj, (label, n))
+        buckets[_BUCKETS[type(rec)]].append(rec)
+        seen += 1
+    if not seen:
+        raise FixtureError(label, 0, "empty fixture file")
+
+
+def load_bytes(data: bytes, label: str) -> Dataset:
+    """Parse one fixture file's bytes; lets a caller hash and parse the very same bytes."""
+    buckets: dict[str, list] = {name: [] for name in _BUCKETS.values()}
+    _parse_bytes(data, label, buckets)
+    return Dataset(**{k: tuple(v) for k, v in buckets.items()})
+
+
 def load(paths: Iterable[str | Path]) -> Dataset:
     """Parse the files into one Dataset; the first malformed line raises FixtureError."""
     buckets: dict[str, list] = {name: [] for name in _BUCKETS.values()}
     for p in map(Path, paths):
         try:
-            raw = p.read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError):
+            data = p.read_bytes()
+        except OSError:
             raise FixtureError(str(p), 0, "unreadable or not UTF-8") from None
-        seen = 0
-        for n, line in enumerate(raw.split("\n"), 1):
-            if not line.strip():
-                continue
-            try:
-                obj = json.loads(line)
-            except ValueError:
-                raise FixtureError(str(p), n, "invalid JSON") from None
-            rec = _parse(obj, (str(p), n))
-            buckets[_BUCKETS[type(rec)]].append(rec)
-            seen += 1
-        if not seen:
-            raise FixtureError(str(p), 0, "empty fixture file")
+        _parse_bytes(data, str(p), buckets)
     return Dataset(**{k: tuple(v) for k, v in buckets.items()})
 
 

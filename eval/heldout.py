@@ -46,10 +46,6 @@ class HeldoutRefused(Exception):
     """The heldout was not loaded; the message never contains heldout content."""
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _check_modes(path: Path) -> None:
     for what, p in (("file", path), ("directory", path.parent)):
         try:
@@ -66,7 +62,8 @@ def seal(path: Path, manifest_path: Path, *, authored: date) -> dict:
     """Write the manifest for a heldout file with strict modes and a valid fixture structure."""
     path = Path(path)
     _check_modes(path)
-    ds = fixtures.load([path])
+    data = path.read_bytes()  # hashed and parsed from this one read (WR-03)
+    ds = fixtures.load_bytes(data, str(path))
     if problems := fixtures.validate(ds):
         raise ValueError(
             f"heldout file has {len(problems)} fixture problems; run eval.fixtures check"
@@ -80,7 +77,7 @@ def seal(path: Path, manifest_path: Path, *, authored: date) -> dict:
     manifest = {
         "format": FORMAT,
         "file": path.name,
-        "sha256": _sha256(path),
+        "sha256": hashlib.sha256(data).hexdigest(),
         "authored": authored.isoformat(),
         "queries": len(ds.queries),
         "per_category": counts,
@@ -146,9 +143,13 @@ def load_heldout(
         raise HeldoutRefused("heldout manifest is missing or unreadable") from None
     if check_manifest(manifest):
         raise HeldoutRefused("heldout manifest is malformed")
-    if _sha256(path) != manifest["sha256"]:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise HeldoutRefused("heldout file is not accessible") from None
+    if hashlib.sha256(data).hexdigest() != manifest["sha256"]:
         raise HeldoutRefused("heldout file does not match the manifest sha256")
-    return fixtures.load([path])
+    return fixtures.load_bytes(data, str(path))  # the verified bytes, not a second read
 
 
 def main(argv: Sequence[str] | None = None) -> int:

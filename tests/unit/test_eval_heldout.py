@@ -177,3 +177,24 @@ def test_cli_seal(tmp_path, sealed, capsys):
     f.chmod(0o644)
     assert heldout.main(["seal", str(f), "--manifest", str(out)]) == 1
     assert "accessible" in capsys.readouterr().err
+
+
+def test_load_parses_the_bytes_it_verified(sealed, monkeypatch):
+    """A file swapped after the first read must not reach the parser (WR-03)."""
+    f, manifest = sealed
+    original, real_read = f.read_bytes(), Path.read_bytes
+    reads = []
+
+    def swapping(self):
+        data = real_read(self)
+        if self == f:
+            reads.append(1)
+            f.write_bytes(b"swapped\n")
+        return data
+
+    monkeypatch.setattr(Path, "read_bytes", swapping)
+    ds = heldout.load_heldout(f, manifest, confirm=True)
+    assert len(reads) == 1
+    assert len(ds.queries) == 9
+    monkeypatch.undo()
+    assert f.read_bytes() == b"swapped\n" != original
