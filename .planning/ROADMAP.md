@@ -193,7 +193,29 @@ Plans:
   3. The heldout run is a single-use gate. Its command refuses to run without explicit confirmation and logs every run. Before it runs, the dev result vs the target threshold, the weakest query categories and a predicted pass/fail are reported, and the user explicitly confirms. The heldout result then meets the target hit rate with 0 cross-project leaks.
   4. **Human-verified:** User runs Hermes with `typedb_brain` in real sessions over a daily-driver period, and it correctly recalls facts from earlier sessions.
   5. A tagged release installs into Hermes via `hermes plugins install … --ref <40-char sha>`, so TaxOn can pin it. Its README states the data flow (extraction sends filtered conversation text to Anthropic) and the embedding model license.
-**Plans**: TBD
+**Plans**: 9 plans
+
+Plans:
+**Wave 1**
+- [ ] 06-01-PLAN.md — Batched last_used_at (provider map, writer flush, multi-row touch) and writer hardening: bounded CXN39 retry, guarded sync_turn, budgeted capture drain, _ctx rechecks
+- [ ] 06-02-PLAN.md — `brain audit-secrets` (detect() by pattern kind, read-only incident module, value never printed); masked drafts refused; embedding instance count around a redacting retract
+- [ ] 06-06-PLAN.md — Single-use heldout gate command (report without the flag, logged confirmed run, --again) and the 1k/10k/50k volume test with the slow marker
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 06-03-PLAN.md — `brain purge` database core: getpass value, masked preview, typed slug, in-place delete, verified clean export, drop and native restore, fail-safe paths
+- [ ] 06-05-PLAN.md — Fault drills (embedder hang, extractor raise/hang, TypeDB killed) against the no-fault p95; bounded LLM request per turn; e2e scratch .env removed
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 06-04-PLAN.md — Purge reaches spool and old exports; rehearsal with 8-character-window residue checks on disk; `brain spool`; purge runbook
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 06-07-PLAN.md — Install rehearsal with pinned-update refusal and pin move; README for v0.1.0 (file:// install, data flow, licenses, incident commands)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 06-08-PLAN.md — All tiers green at the release-candidate HEAD, dev eval, pre-run report, user confirmation (blocking checkpoint), one heldout run
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 06-09-PLAN.md — Rehearsal at the release HEAD, user go (blocking checkpoint), annotated tag v0.1.0, daily-driver period (human-verified)
 **Research**: Not needed (standard patterns: drills, rehearsals, tagging, docs).
 
 ## Progress
@@ -208,4 +230,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
-| 6. Hardening & Release Gates | 0/TBD | Not started | - |
+| 6. Hardening & Release Gates | 0/9 | Not started | - |
