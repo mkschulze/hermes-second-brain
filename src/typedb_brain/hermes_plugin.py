@@ -1,10 +1,25 @@
 """The Hermes MemoryProvider; the only module that imports Hermes (D-13)."""
 
 import logging
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
 
-from agent.memory_provider import MemoryProvider
+from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread
 
-from .core.project import parse_slug
+from .adapters.typedb.errors import (
+    EmbeddingMismatch,
+    ProjectMissing,
+    SchemaMismatch,
+    error_code,
+)
+from .backend import Backend
+from .core.breaker import Breaker
+from .core.project import PRODUCTION_NAMING, NamePolicy, parse_slug
+from .core.recall import RecallRequest
+from .core.render import render_recall
+from .core.secrets import FilterRefused, SecretFilter, env_secret_values
 from .infra.settings import _VARS, Settings, SettingsError
 
 log = logging.getLogger(__name__)
@@ -17,11 +32,36 @@ _BAD_SLUG = (
 _CONFIG_UNREADABLE = "Hermes config is not readable; memory is off"
 _SECRETS_UNREADABLE = "TypeDB credentials are not readable in this Hermes profile"
 
+_MAX_SESSIONS = 64  # injected-id sets kept; the oldest session is dropped first (R-2)
+_WARM_NAME = "typedb-brain-warmup"
+_DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
+_DOWN_TEXT = (
+    "typedb_brain: memory recall paused, TypeDB or the embedding model is not "
+    "responding; retrying in the background"
+)
+# a configuration problem, not an outage: the breaker opens at once (one retry per cool-off window)
+_PROJECT_ERRORS = (ProjectMissing, SchemaMismatch, EmbeddingMismatch)
+
+
+def _default_make_embedder(config, model_dir: Path):
+    # fastembed costs ~0.3 s to import: only ever inside a worker thread
+    from .adapters.embedder import select_embedder
+
+    return select_embedder(config, cache_dir=model_dir)
+
 
 class TypeDBBrainProvider(MemoryProvider):
     """One instance per register(); all state is bound in initialize() and lives on self."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        naming: NamePolicy = PRODUCTION_NAMING,
+        open_backend: Callable = Backend.open,
+        make_embedder: Callable = _default_make_embedder,
+        deadline_s: float = 1.5,
+        cooloff_s: float = 30.0,
+    ) -> None:
         super().__init__()
         self._session_id = ""
         self._hermes_home = None
@@ -30,6 +70,23 @@ class TypeDBBrainProvider(MemoryProvider):
         self._slug = None
         self._settings = None
         self._disabled = False
+        self._naming = naming
+        self._open_backend = open_backend
+        self._make_embedder = make_embedder
+        self._deadline_s = deadline_s
+        self._breaker = Breaker(cooloff_s=cooloff_s)
+        self._backend = None
+        self._backend_lock = threading.Lock()
+        self._embedder = None
+        # held while a recall thread runs; a Lock's non-blocking acquire is an atomic test-and-set
+        self._inflight = threading.Lock()
+        self._warm_lock = threading.Lock()
+        self._warm_thread = None
+        self._status = None
+        self._injected: dict[str, set[str]] = {}
+        self._noticed: set[str] = set()
+        self._filter = None
+        self._model_dir = None
 
     @property
     def name(self) -> str:
@@ -80,6 +137,217 @@ class TypeDBBrainProvider(MemoryProvider):
         self._notice = kwargs.get("notice_callback")
         self._slug, self._settings, problem = self._resolve()
         self._disabled = problem is not None
+        if self._disabled:
+            return
+        try:
+            # imported here: these need a Hermes profile (secret scope), which exists once initialised
+            from agent.redact import redact_for_egress
+            from agent.secret_scope import get_secret
+
+            password = self._settings.password
+            self._filter = SecretFilter(
+                exact_values=lambda: (*env_secret_values(), password),
+                egress=lambda text: redact_for_egress(
+                    text, urls=True, keep_phone_numbers=True
+                ),
+            )
+            self._model_dir = get_secret("TYPEDB_BRAIN_MODEL_DIR") or None
+        except Exception as e:  # noqa: BLE001 - no egress filter means no memory, never an unfiltered one
+            log.warning("typedb_brain disabled code=%s", error_code(e))
+            self._disabled = True
+            return
+        if self._ctx in (
+            "primary",
+            "cron",
+        ):  # R-4: unknown or missing contexts start nothing
+            self._start_warm()
 
     def get_tool_schemas(self) -> list[dict]:
         return []  # agent tools are PLUG-06 (Phase 5)
+
+    # -- Backend lifecycle ---------------------------------------------------------------------
+
+    def _get_backend(self):
+        with self._backend_lock:
+            backend = self._backend
+        if backend is not None:
+            return backend
+        opened = self._open_backend(
+            self._settings, self._naming, self._slug
+        )  # network: no lock held
+        with self._backend_lock:
+            if self._backend is None:
+                self._backend = opened
+                return opened
+            winner = self._backend
+        opened.close()  # lost the race
+        return winner
+
+    def _drop_backend(self, backend) -> None:
+        if backend is None:
+            return
+        with self._backend_lock:
+            if self._backend is backend:
+                self._backend = None
+        backend.close()
+
+    # -- failures and notices ------------------------------------------------------------------
+
+    def _post_notice(self, key: str, text: str) -> None:
+        """At most once per degradation episode; fixed texts only (no query, address, password, exception)."""
+        if self._notice is None or key in self._noticed:
+            return
+        self._noticed.add(key)
+        try:
+            from agent.credits_tracker import AgentNotice
+
+            self._notice(AgentNotice(text=text, level="warn", key=key))
+        except Exception as e:  # noqa: BLE001 - a broken UI callback must not break recall
+            log.warning("notice callback failed code=%s", error_code(e))
+
+    def _backend_error(self, code: str, kind: type, backend) -> None:
+        """Shared by the recall and warm-up threads: discard the Backend, log the code, tell the user once."""
+        self._drop_backend(backend)
+        log.warning("typedb_brain backend error code=%s", code)
+        if issubclass(kind, ProjectMissing):
+            self._post_notice(
+                _PROJECT,
+                "typedb_brain: memory is off until the project database exists; create it with "
+                f"'brain init {self._slug}'. The plugin retries in the background and never creates it.",
+            )
+        elif issubclass(kind, _PROJECT_ERRORS):
+            self._post_notice(
+                _PROJECT,
+                "typedb_brain: the project database does not match this plugin's schema or "
+                f"embedding model; run 'brain migrate {self._slug}'. Memory stays off until then.",
+            )
+        else:
+            self._post_notice(_DOWN, _DOWN_TEXT)
+
+    def _count_failure(self, kind: type) -> None:
+        if issubclass(kind, _PROJECT_ERRORS):
+            self._breaker.trip()
+        else:
+            self._breaker.fail()
+
+    def _recovered(self) -> None:
+        self._breaker.ok()
+        self._noticed.difference_update((_DOWN, _PROJECT))
+
+    # -- warm-up -------------------------------------------------------------------------------
+
+    def _start_warm(self) -> None:
+        with self._warm_lock:
+            if self._warm_thread is not None and self._warm_thread.is_alive():
+                return
+            thread = spawn_context_thread(self._warm, name=_WARM_NAME)
+            self._warm_thread = thread
+            thread.start()
+
+    def _warm(self) -> None:
+        """Open the Backend and load (never download) the cached model; failures are absorbed."""
+        backend = None
+        try:
+            from .adapters.embedder import default_model_dir
+
+            backend = self._get_backend()
+            model_dir = (
+                Path(self._model_dir) if self._model_dir else default_model_dir()
+            )
+            embedder = self._make_embedder(backend.embedding, model_dir)
+            embedder.load()
+            if embedder.ready:
+                self._embedder = embedder
+                self._recovered()
+        except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
+            self._backend_error(error_code(e), type(e), backend)
+            self._count_failure(type(e))
+
+    # -- recall --------------------------------------------------------------------------------
+
+    def _injected_for(self, session_id: str) -> set[str]:
+        ids = self._injected.get(session_id)
+        if ids is None:
+            if len(self._injected) >= _MAX_SESSIONS:
+                del self._injected[next(iter(self._injected))]
+            ids = self._injected[session_id] = set()
+        return ids
+
+    def prefetch(self, query: str, *, session_id: str = "", **kwargs) -> str:
+        self._status = None  # D-10: reflects only this call
+        if self._disabled or self._filter is None or not query.strip():
+            return ""
+        if self._embedder is None or not self._embedder.ready:  # D-06
+            warm = self._warm_thread
+            if not (warm and warm.is_alive()) and self._breaker.allow():
+                self._start_warm()  # also the once-per-cool-off retry of an absent database (R-1)
+            return ""
+        try:
+            clean = self._filter.clean(query)
+        except FilterRefused:
+            return ""
+        # in-flight before allow(): a pending probe must not be consumed by a call that cannot run
+        if not self._inflight.acquire(blocking=False):
+            return ""
+        if not self._breaker.allow():
+            self._inflight.release()
+            return ""
+        injected = self._injected_for(session_id or self._session_id)
+        request = RecallRequest(
+            query=clean, already_injected=frozenset(injected), now=datetime.now(UTC)
+        )
+        box: dict = {}
+
+        def run() -> None:
+            backend = None
+            try:
+                backend = self._get_backend()
+                box["result"] = backend.recall(self._embedder, request)
+            except Exception as e:  # noqa: BLE001 - absorbed; an abandoned thread still drops its Backend
+                box["kind"] = type(e)
+                self._backend_error(error_code(e), type(e), backend)
+            finally:
+                self._inflight.release()
+
+        thread = spawn_context_thread(run, name="typedb-brain-recall")
+        try:
+            thread.start()
+        except RuntimeError:
+            self._inflight.release()
+            return ""
+        thread.join(self._deadline_s)
+        if thread.is_alive():  # abandoned: it releases the guard itself when it ends
+            self._breaker.trip()
+            log.warning("typedb_brain recall deadline missed")
+            self._post_notice(_DOWN, _DOWN_TEXT)
+            return ""
+        if "kind" in box:
+            self._count_failure(box["kind"])
+            return ""
+        self._recovered()
+        notes = box["result"].notes
+        text = render_recall(notes)
+        if text:
+            injected.update(n.note_id for n in notes)
+            self._status = RecallStatus("typedb_brain", len(notes))
+        return text
+
+    def recall_status(self):
+        return self._status
+
+    def queue_prefetch(self, query: str, *, session_id: str = "", **kwargs) -> None:
+        """Deliberate no-op: the host passes the finished turn's text here, not the next query (D-07)."""
+        return
+
+    def on_session_switch(
+        self,
+        new_session_id: str,
+        *,
+        parent_session_id: str = "",
+        reset: bool = False,
+        rewound: bool = False,
+        **kwargs,
+    ) -> None:
+        self._session_id = new_session_id
+        if reset or rewound:  # earlier injections are gone from this conversation
+            self._injected.pop(new_session_id, None)
