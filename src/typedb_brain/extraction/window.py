@@ -93,15 +93,9 @@ def message_key(role: str, text: str, nth: int) -> str:
     return hashlib.sha256(f"{role}|{norm_text(text)}|{nth}".encode()).hexdigest()[:32]
 
 
-def job_id_for(
-    project: str, version: str, keys: Iterable[str], session_id: str = ""
-) -> str:
-    """The same window of the same session under the same prompt version gives the same job id (R-1).
-
-    The session is part of the id, so a second session with identical text gets its own job and its own
-    derivations instead of being merged into the first one's (WR-08).
-    """
-    blob = "|".join([project, version, session_id, *sorted(keys)])
+def job_id_for(project: str, version: str, keys: Iterable[str]) -> str:
+    """The same window under the same prompt version gives the same job id (R-1)."""
+    blob = "|".join([project, version, *sorted(keys)])
     return "xb-" + hashlib.sha256(blob.encode()).hexdigest()[:40]
 
 

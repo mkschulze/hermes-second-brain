@@ -143,13 +143,6 @@ def test_keys_and_job_ids_are_deterministic():
     assert jid == job_id_for("p", "extract_v1", reversed(keys))
     assert jid != job_id_for("q", "extract_v1", keys)
     assert jid != job_id_for("p", "extract_v2", keys)
-    # the session is part of the id: identical windows of two sessions are two jobs (WR-08)
-    assert job_id_for("p", "extract_v1", keys, "s1") != job_id_for(
-        "p", "extract_v1", keys, "s2"
-    )
-    assert job_id_for("p", "extract_v1", keys, "s1") == job_id_for(
-        "p", "extract_v1", reversed(keys), "s1"
-    )
 
 
 def test_split_windows_caps_size_and_renumbers():
