@@ -40,8 +40,8 @@
 - [ ] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
 - [x] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
 - [x] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself approved: not a pending candidate, not rejected, not retracted)
-- [ ] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
-- [ ] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
+- [x] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
+- [x] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
 - [x] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected
 - [x] **RECL-07**: Embedding provider is configurable; default is a local fastembed model (text stays on the machine); hosted APIs are opt-in (Phase 3: local default plus refusal of unconfigured hosted providers; the hosted adapter is deferred to a later phase per 03-CONTEXT)
 
@@ -72,7 +72,7 @@
 ### Eval & Release
 
 - [x] **EVAL-01**: An eval harness reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate and cross-project leaks (must be 0), plus injected chars and latency
-- [ ] **EVAL-02**: A dev set (≥100 queries) and a heldout set (≥60, split by session cluster, ≥10 per category) exist; the target hit rate is set after the first dev baseline
+- [x] **EVAL-02**: A dev set (≥100 queries) and a heldout set (≥60, split by session cluster, ≥10 per category) exist; the target hit rate is set after the first dev baseline
 - [ ] **EVAL-03**: The heldout set runs only via a command needing explicit confirmation and logs each run; before it, dev result vs threshold, weakest categories and predicted pass/fail are reported and the user confirms
 - [ ] **EVAL-04**: Fault drills pass: TypeDB killed mid-session, embedder hung, extractor raising — turn latency unchanged
 - [ ] **EVAL-05**: User runs Hermes with `typedb_brain` in real sessions and it correctly recalls facts from earlier sessions (daily-driver period)
@@ -137,8 +137,8 @@
 | RECL-01 | Phase 4 | Pending |
 | RECL-02 | Phase 3 | Complete |
 | RECL-03 | Phase 3 | Complete |
-| RECL-04 | Phase 3 | Pending |
-| RECL-05 | Phase 3 | Pending |
+| RECL-04 | Phase 3 | Complete |
+| RECL-05 | Phase 3 | Complete |
 | RECL-06 | Phase 3 | Complete |
 | RECL-07 | Phase 3 | Complete |
 | PLUG-01 | Phase 4 | Pending |
@@ -157,7 +157,7 @@
 | REVW-03 | Phase 5 | Pending |
 | REVW-04 | Phase 5 | Pending |
 | EVAL-01 | Phase 3 | Complete |
-| EVAL-02 | Phase 3 | Pending |
+| EVAL-02 | Phase 3 | Complete |
 | EVAL-03 | Phase 6 | Pending |
 | EVAL-04 | Phase 6 | Pending |
 | EVAL-05 | Phase 6 | Pending |
