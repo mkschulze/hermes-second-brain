@@ -1,0 +1,14 @@
+define
+  attribute batch_key,            value string;
+  attribute extraction_state,     value string @values("pending", "done", "failed");
+  attribute extraction_attempts,  value integer;
+  attribute message_key,          value string;
+  attribute evidence_role,        value string @values("user", "assistant", "tool");
+
+  entity extraction_batch,
+    owns batch_key @key, owns extraction_state @card(1), owns extraction_attempts @card(1),
+    owns extraction_version @card(1), owns recorded_at @card(1), owns message_key @card(0..),
+    plays batch_session:batch;
+  relation batch_session, relates session @card(1), relates batch @card(1);
+  session plays batch_session:session;
+  derivation owns evidence_role @card(0..1);

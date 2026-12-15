@@ -34,7 +34,11 @@ def test_slot_is_allowed_in_migration_one(tmp_path):
     assert got == [Migration(1, "a", "__EMBEDDING_DIM__")]
 
 
-def test_package_ships_migrations_one_and_two():
+def test_package_ships_migrations_one_to_three():
     got = load_migrations()
-    assert [(m.version, m.name) for m in got] == [(1, "initial"), (2, "recall_policy")]
-    assert SCHEMA_VERSION == 2
+    assert [(m.version, m.name) for m in got] == [
+        (1, "initial"),
+        (2, "recall_policy"),
+        (3, "extraction"),
+    ]
+    assert SCHEMA_VERSION == 3

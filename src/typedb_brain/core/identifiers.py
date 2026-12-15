@@ -44,6 +44,18 @@ class SourceKind(enum.StrEnum):
     EPISODE = "episode"
 
 
+class EvidenceRole(enum.StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    TOOL = "tool"
+
+
+class ExtractionState(enum.StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
 def label(member: object, enum_cls: type[enum.StrEnum]) -> str:
     """The only way a type label or link kind may enter query text; no coercion from a plain str."""
     if type(member) is not enum_cls:

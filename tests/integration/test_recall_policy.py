@@ -125,9 +125,10 @@ def seed(repo, secret_filter, kinds, reviews, retracted, supersessions):
         repo.supersede(newer, older, origin=Origin.USER)
 
 
-def test_create_project_db_reaches_schema_2_with_policy(driver, project_slug, db):
-    assert SCHEMA_VERSION == 2
-    assert read_meta(driver, db.name).schema_version == 2
+def test_create_project_db_reaches_the_current_schema_with_policy(
+    driver, project_slug, db
+):
+    assert read_meta(driver, db.name).schema_version == SCHEMA_VERSION
     assert db.read(RECALLABLE) == []  # the function resolves on an empty database
 
 
