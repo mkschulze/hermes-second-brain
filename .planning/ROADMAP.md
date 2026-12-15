@@ -129,12 +129,12 @@ Plans:
   3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
   4. When TypeDB is stopped, turns continue with no recall, no exception and ~no added latency. When TypeDB or the embedder hangs or is slow, a turn stalls at most once per breaker cool-off window, for at most the recall deadline (~1.5 s), and later turns in that window add no latency until the service recovers. There is no exception in either case, the circuit breaker opens, and recall resumes once the service is back.
   5. Cron sessions can recall but never write; subagent sessions are suppressed by the host (no recall, no writes). Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
-**Plans**: 8 plans
+**Plans**: 2/8 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 04-01-PLAN.md — Harness and packaging: ruamel.yaml (legitimacy checkpoint), `.hermes-ref` at 750c82d via scripts/hermes-ref-up, `plugin.yaml` + `register(ctx)`, Hermes' real loader loads the plugin from a scratch home, `is_available()` from `memory.project` and credentials (no network), `memory.project` round-trip test
-- [ ] 04-02-PLAN.md — Hermes-free core: inert recall renderer and host-parity fence stripper, circuit breaker, per-note status, Backend (open existing project only, recall, add_episode, reconnect after outage, hung-socket timeout), structural error-hygiene scan of package-root modules
+- [x] 04-01-PLAN.md — Harness and packaging: ruamel.yaml (legitimacy checkpoint), `.hermes-ref` at 750c82d via scripts/hermes-ref-up, `plugin.yaml` + `register(ctx)`, Hermes' real loader loads the plugin from a scratch home, `is_available()` from `memory.project` and credentials (no network), `memory.project` round-trip test
+- [x] 04-02-PLAN.md — Hermes-free core: inert recall renderer and host-parity fence stripper, circuit breaker, per-note status, Backend (open existing project only, recall, add_episode, reconnect after outage, hung-socket timeout), structural error-hygiene scan of package-root modules
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 04-03-PLAN.md — Read path: prefetch through the real MemoryManager with 1.5 s deadline, in-flight guard, breaker (one stall per cool-off), per-session de-dup, notices, absent database retried per cool-off; load-only warm-up with lazy restart; sanitizer parity against Hermes
@@ -187,6 +187,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
-| 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
+| 4. Hermes Plugin Read Path | 2/8 | In Progress | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
