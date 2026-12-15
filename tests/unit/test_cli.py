@@ -168,3 +168,60 @@ def test_missing_explicit_env_file_is_named(clean_env, no_connect, capsys):
     err = capsys.readouterr().err
     assert f"env file not found: {missing}" in err
     assert "missing settings" not in err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["notes"],
+        ["notes", "list"],
+        ["notes", "show", "ok"],
+        ["notes", "show", "ok", "bad id"],
+        ["notes", "edit", "ok", "n_a"],
+        ["review"],
+        ["status", "Bad Slug"],
+    ],
+)
+def test_curation_bad_input_exits_2_before_connecting(argv, no_connect):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv, settings=Settings("127.0.0.1:1", "u", "p"))
+    assert exc.value.code == 2
+
+
+def test_notes_help_lists_subcommands(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["notes", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert all(w in out for w in ("list", "show", "edit", "retract"))
+
+
+def test_review_dispatch_passes_input_fn_and_closes_driver(monkeypatch):
+    driver, seen = DummyDriver(), {}
+    monkeypatch.setattr(cli, "connect", lambda s, **k: driver)
+
+    def fake_curate(drv, args, naming, embedder, input_fn):
+        seen.update(command=args.command, slug=args.slug, input_fn=input_fn)
+        return 0
+
+    monkeypatch.setattr(cli, "_curate", fake_curate)
+
+    def reader(prompt):
+        return "q"
+
+    settings = Settings("127.0.0.1:1", "u", "p")
+    assert cli.main(["review", "ok"], settings=settings, input_fn=reader) == 0
+    assert seen == {"command": "review", "slug": "ok", "input_fn": reader}
+    assert driver.closed
+
+
+def test_curation_driver_failure_prints_a_code_only(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "connect", lambda s, **k: DummyDriver())
+
+    def boom(*a):
+        raise RuntimeError(f"[XYZ9] echoes {SECRET}")
+
+    monkeypatch.setattr(cli, "_curate", boom)
+    assert cli.main(["status", "ok"], settings=Settings("127.0.0.1:1", "u", "p")) == 1
+    err = capsys.readouterr().err
+    assert SECRET not in err and "RuntimeError" in err
