@@ -1,11 +1,13 @@
 """The Hermes MemoryProvider; the only module that imports Hermes (D-13)."""
 
 import hashlib
+import json
 import logging
 import queue
 import threading
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,12 +26,41 @@ from .adapters.typedb.errors import (
 )
 from .backend import EXTRACT_TIMEOUT_MS, RECALL_TIMEOUT_MS, WRITE_TIMEOUT_MS, Backend
 from .core.breaker import Breaker
-from .core.identifiers import parse_id
+from .core.canon import actor_id
+from .core.extraction_model import (
+    CommitPlan,
+    PlannedDerivation,
+    PlannedLink,
+    PlannedNote,
+    PlannedReview,
+)
+from .core.identifiers import (
+    Decision,
+    EvidenceRole,
+    LinkKind,
+    NoteKind,
+    Origin,
+    parse_id,
+)
 from .core.project import PRODUCTION_NAMING, NamePolicy, parse_slug
 from .core.recall import RecallRequest
-from .core.reconcile import ReconcileConfig
-from .core.render import render_recall, strip_fences
+from .core.reconcile import ReconcileConfig, band, category_ids
+from .core.render import (
+    inert_line,
+    pending_nudge,
+    render_recall,
+    short_id,
+    strip_fences,
+)
+from .core.review import STEERING, ReviewService
 from .core.secrets import FilterRefused, SecretFilter, env_secret_values
+from .core.tools import (
+    TOOL_NAMES,
+    is_masked,
+    parse_short_id,
+    supported_by,
+    tool_schemas,
+)
 from .extraction.schema import EXTRACTION_VERSION
 from .extraction.spool import Job, MirrorOp, Spool, mirror_job_id
 from .extraction.window import (
@@ -83,6 +114,11 @@ _DOWN_TEXT = (
 )
 # a configuration problem, not an outage: the breaker opens at once (one retry per cool-off window)
 _PROJECT_ERRORS = (ProjectMissing, SchemaMismatch, EmbeddingMismatch)
+
+_UNAVAILABLE = "memory unavailable"
+_MAX_SEEN = 512  # short ids remembered per session for the tools (R-11)
+_MAX_LISTED = 20  # candidates one memory_review_list shows
+_USER_TURNS = 3  # recent user turns that may back a steering note (D-04)
 
 # the host auxiliary task extraction runs under (D-01); the user repoints it in auxiliary.<task>
 EXTRACTION_TASK = "typedb_brain_extraction"
@@ -159,6 +195,31 @@ def _default_make_llm() -> _HostLlm:
     return _HostLlm(PluginLlm(plugin_id="typedb_brain"))
 
 
+class _Refuse(Exception):
+    """A tool call that is refused with a fixed text (never a driver or user string)."""
+
+
+class _ToolState:
+    """What the tools remember about one session: ids shown, the last review list, recent user turns."""
+
+    __slots__ = ("listed", "listed_at", "seen", "turns")
+
+    def __init__(self) -> None:
+        self.seen: dict[str, str] = {}  # short id -> note id
+        self.listed: set[str] = (
+            set()
+        )  # note ids of the last memory_review_list, until decided
+        self.listed_at = -1  # the turn counter when it was made
+        self.turns: deque[str] = deque(maxlen=_USER_TURNS)
+
+    def see(self, note_ids) -> None:
+        for nid in note_ids:
+            self.seen.pop(short_id(nid), None)
+            self.seen[short_id(nid)] = nid
+        while len(self.seen) > _MAX_SEEN:
+            del self.seen[next(iter(self.seen))]
+
+
 class TypeDBBrainProvider(MemoryProvider):
     """One instance per register(); all state is bound in initialize() and lives on self."""
 
@@ -215,6 +276,16 @@ class TypeDBBrainProvider(MemoryProvider):
         self._status = None
         self._injected: dict[str, set[str]] = {}
         self._noticed: set[str] = set()
+        self._nudged: dict[
+            str, bool
+        ] = {}  # sessions whose first rendered block went out (D-20)
+        self._tools_state: dict[str, _ToolState] = {}
+        self._state_lock = threading.Lock()
+        self._tool_lock = (
+            threading.Lock()
+        )  # one tool call at a time: they share the read Backend
+        self._turn = 0  # user turns seen by on_turn_start
+        self._initialized = False
         self._filter = None
         self._model_dir = None
         self._queue: queue.Queue = queue.Queue(maxsize=queue_max)
@@ -287,6 +358,7 @@ class TypeDBBrainProvider(MemoryProvider):
         return self._config_problem() or ""
 
     def initialize(self, session_id: str, **kwargs) -> None:
+        self._initialized = True
         self._session_id = session_id
         self._hermes_home = kwargs.get("hermes_home")
         # exactly as passed: None when absent, so a missing context never counts as "primary" (R-4)
@@ -332,7 +404,10 @@ class TypeDBBrainProvider(MemoryProvider):
             self._start_warm()
 
     def get_tool_schemas(self) -> list[dict]:
-        return []  # agent tools are PLUG-06 (Phase 5)
+        # the host routes tool names from this before initialize() (R-9); afterwards only primary has tools
+        if self._initialized and (self._disabled or self._ctx != "primary"):
+            return []
+        return tool_schemas()
 
     # -- Backend lifecycle ---------------------------------------------------------------------
 
@@ -517,7 +592,9 @@ class TypeDBBrainProvider(MemoryProvider):
         if not self._breaker.allow():
             self._inflight.release()
             return ""
-        injected = self._injected_for(session_id or self._session_id)
+        sid = session_id or self._session_id
+        injected = self._injected_for(sid)
+        first = sid not in self._nudged
         request = RecallRequest(
             query=clean, already_injected=frozenset(injected), now=datetime.now(UTC)
         )
@@ -528,6 +605,13 @@ class TypeDBBrainProvider(MemoryProvider):
             try:
                 backend = self._get_backend("read")
                 box["result"] = backend.recall(self._embedder, request)
+                if (
+                    first and box["result"].notes
+                ):  # D-20: once per session, never a reason to fail
+                    try:
+                        box["pending"] = backend.pending_count()
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("typedb_brain nudge skipped code=%s", error_code(e))
             except Exception as e:  # noqa: BLE001 - absorbed; an abandoned thread still drops its Backend
                 box["kind"] = type(e)
                 # a ValueError is the caller's input (Backend.recall re-raises it): the connection is fine
@@ -558,10 +642,14 @@ class TypeDBBrainProvider(MemoryProvider):
             return ""
         self._recovered()
         notes = box["result"].notes
-        text = render_recall(notes)
+        pending = box.get("pending", 0)
+        text = render_recall(
+            notes, nudge=pending_nudge(pending, self._slug) if pending > 0 else ""
+        )
         if text:
             injected.update(n.note_id for n in notes)
             self._status = RecallStatus("typedb_brain", len(notes))
+            self._mark(self._nudged, sid, True)
         return text
 
     def recall_status(self):
@@ -585,6 +673,10 @@ class TypeDBBrainProvider(MemoryProvider):
             self._tail = ""  # a new conversation: its first turn must not borrow the old one's end
         if reset or rewound:  # earlier injections are gone from this conversation
             self._injected.pop(new_session_id, None)
+        if reset:
+            self._nudged.pop(new_session_id, None)
+            with self._state_lock:
+                self._tools_state.pop(new_session_id, None)
 
     # -- write path ----------------------------------------------------------------------------
 
@@ -647,10 +739,14 @@ class TypeDBBrainProvider(MemoryProvider):
         if messages is not None and self._extract_on:
             self._count_turn(sid, len(u) + len(a), messages)
 
-    def _enqueue_write(self, label: str, fn: Callable) -> None:
-        """Every graph write is a labelled item for the single writer thread (R-5); never raises."""
+    def _enqueue_write(self, label: str, fn: Callable) -> bool:
+        """Every graph write is a labelled item for the single writer thread (R-5); never raises.
+
+        False when the queue was full and the item was dropped.
+        """
         try:
             self._queue.put_nowait((label, fn))
+            return True
         except queue.Full:
             self._count("dropped", "queue_full")
             self._post_notice(
@@ -658,6 +754,7 @@ class TypeDBBrainProvider(MemoryProvider):
                 "typedb_brain: turns are being dropped, not stored: the write queue is full "
                 "because TypeDB is unreachable or too slow",
             )
+            return False
 
     def _drain(self) -> None:
         """The single writer: FIFO, retries each turn through outages, never raises."""
@@ -739,6 +836,255 @@ class TypeDBBrainProvider(MemoryProvider):
             setattr(self, which, n)
         if n & (n - 1) == 0:
             log.warning("typedb_brain turns %s reason=%s total=%d", which, why, n)
+
+    # -- agent tools (D-04, D-16, R-5, R-9, R-11) ------------------------------------------------
+
+    def _mark(self, table: dict, key: str, value) -> None:
+        """Set table[key], keeping at most _MAX_SESSIONS keys (the oldest goes first)."""
+        with self._state_lock:
+            if key not in table and len(table) >= _MAX_SESSIONS:
+                del table[next(iter(table))]
+            table[key] = value
+
+    def _session_tools(self) -> _ToolState:
+        with self._state_lock:
+            st = self._tools_state.get(self._session_id)
+        if st is None:
+            st = _ToolState()
+            self._mark(self._tools_state, self._session_id, st)
+        return st
+
+    def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
+        """Counts user turns and keeps the last few, in memory only: they back steering notes, nothing more."""
+        if (
+            self._closed
+            or self._ctx != "primary"
+            or self._disabled
+            or kwargs.get("author_is_bot")
+            or not isinstance(message, str)
+        ):
+            return
+        try:
+            self._turn += 1
+            self._session_tools().turns.append(strip_fences(message)[:4000])
+        except Exception as e:  # noqa: BLE001 - a hook never raises into the host
+            log.warning("typedb_brain turn hook failed code=%s", error_code(e))
+
+    def handle_tool_call(self, tool_name: str, args, **kwargs) -> str:
+        """Always a JSON string, never an exception; refuses outside the primary context (R-9)."""
+        try:
+            if (
+                self._ctx != "primary"
+                or self._disabled
+                or self._closed
+                or self._filter is None
+            ):
+                raise _Refuse("memory tools are not available here")
+            if tool_name not in TOOL_NAMES or not isinstance(args, Mapping):
+                raise _Refuse("unknown tool")
+            with self._tool_lock:
+                return json.dumps(
+                    getattr(self, "_" + tool_name)(args), ensure_ascii=False
+                )
+        except _Refuse as e:
+            return json.dumps({"error": str(e)})
+        except Exception as e:  # noqa: BLE001 - nothing may escape into the host
+            code = error_code(e)
+            log.warning("typedb_brain tool failed code=%s", code)
+            return json.dumps({"error": code})
+
+    def _read(self, fn):
+        """fn(read Backend) with the breaker and failure accounting prefetch uses (04-REVIEW CR-01)."""
+        if not self._breaker.allow():
+            raise _Refuse(_UNAVAILABLE)
+        backend = None
+        try:
+            backend = self._get_backend("read")
+            out = fn(backend)
+        except Exception as e:  # noqa: BLE001 - the agent gets a fixed text, never driver text
+            self._backend_error(
+                error_code(e),
+                type(e),
+                "read",
+                backend,
+                drop=not isinstance(e, ValueError),
+            )
+            self._count_failure(type(e))
+            raise _Refuse(_UNAVAILABLE) from None
+        self._recovered()
+        return out
+
+    def _queue_write(self, label: str, fn: Callable) -> None:
+        if self._writer is None:
+            raise _Refuse("memory is read-only in this session")
+        if not self._enqueue_write(label, fn):
+            raise _Refuse("write queue is full; try again later")
+
+    def _need_embedder(self) -> None:
+        if self._embedder is None or not self._embedder.ready:
+            raise _Refuse(_UNAVAILABLE)
+
+    def _resolve_id(self, value) -> str:
+        """The note id behind a #short id this session has shown; unseen ids are refused (R-11)."""
+        short = parse_short_id(value)
+        note_id = None if short is None else self._session_tools().seen.get(short)
+        if note_id is None:
+            raise _Refuse(
+                "unknown id: use an id shown in this session's recall or review output"
+            )
+        return note_id
+
+    def _memory_recall(self, args) -> dict:
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            raise _Refuse("query must be a non-empty string")
+        try:
+            clean = self._filter.clean(query)
+        except FilterRefused:
+            raise _Refuse("query refused") from None
+        self._need_embedder()
+        request = RecallRequest(query=clean, now=datetime.now(UTC))
+        notes = self._read(lambda b: b.recall(self._embedder, request)).notes
+        self._session_tools().see(n.note_id for n in notes)
+        return {"ok": True, "count": len(notes), "recall": render_recall(notes)}
+
+    def _memory_remember(self, args) -> dict:
+        text, category = args.get("text"), args.get("category")
+        try:
+            kind = NoteKind(category)
+        except (ValueError, TypeError):
+            raise _Refuse("unknown category") from None
+        try:
+            clean = self._filter.clean(strip_fences(text).strip())
+        except (FilterRefused, TypeError, AttributeError):
+            raise _Refuse("text refused") from None
+        if is_masked(clean) or not 15 <= len(clean) <= 400:
+            raise _Refuse("text refused: 15 to 400 characters and no secrets")
+        self._need_embedder()
+        if self._writer is None:
+            raise _Refuse("memory is read-only in this session")
+        ids = category_ids(self._slug, clean)
+        (vector,) = self._embedder.embed_documents([clean])
+
+        def known(b) -> bool:  # the exact tier, then a near duplicate (R-2)
+            if b.existing_ids(list(ids.values())):
+                return True
+            cfg = ReconcileConfig.for_model(b.embedding.model_id)
+            near = b.neighbours(vector, limit=1, floor=cfg.t_dup)
+            return (
+                bool(near)
+                and band(near[0].score, clean, near[0].content, cfg) == "duplicate"
+            )
+
+        if self._read(known):
+            return {"ok": True, "status": "already known"}
+        st, note_id = self._session_tools(), ids[kind]
+        backed = supported_by(clean, tuple(st.turns))
+        sid, at = self._session_key(self._session_id), datetime.now(UTC)
+        plan = CommitPlan(
+            Origin.AGENT_TOOL,
+            at,
+            notes=(
+                PlannedNote(note_id, kind, clean, at, Origin.AGENT_TOOL, tuple(vector)),
+            ),
+            derivations=(
+                PlannedDerivation(
+                    note_id,
+                    sid,
+                    EvidenceRole.USER if backed else EvidenceRole.ASSISTANT,
+                ),
+            ),
+            reviews=(
+                (PlannedReview(note_id, Decision.ACCEPTED, actor_id("remember", sid)),)
+                if backed and kind in STEERING
+                else ()
+            ),
+        )
+        self._queue_write("remember", lambda b: b.commit(plan))
+        st.see([note_id])
+        out = {"ok": True, "queued": True, "id": "#" + short_id(note_id)}
+        if backed or kind not in STEERING:
+            return {**out, "status": "live"}
+        return {
+            **out,
+            "status": "candidate",
+            "message": "Stored as a candidate: it is not recalled until the user accepts it.",
+        }
+
+    def _memory_review_list(self, args) -> dict:
+        found = self._read(lambda b: ReviewService(b).pending())
+        shown = found[:_MAX_LISTED]
+        st = self._session_tools()
+        st.see(n.note_id for n in shown)
+        st.listed, st.listed_at = {n.note_id for n in shown}, self._turn
+        out = {
+            "ok": True,
+            "count": len(shown),
+            "pending": [
+                {
+                    "id": "#" + short_id(n.note_id),
+                    "kind": n.kind,
+                    "date": n.valid_from.astimezone(UTC).strftime("%Y-%m-%d"),
+                    "text": inert_line(n.content)[:300],
+                }
+                for n in shown
+            ],
+        }
+        if len(found) > len(shown):
+            out["more"] = len(found) - len(shown)
+        return out
+
+    def _decide(self, args, decision: Decision) -> dict:
+        note_id, st = self._resolve_id(args.get("id")), self._session_tools()
+        if note_id not in st.listed:
+            raise _Refuse("not a listed candidate: call memory_review_list first")
+        if self._turn <= st.listed_at:
+            raise _Refuse(
+                "the user must reply to the list first: ask them, then call again after their next message"
+            )
+        rec = self._read(lambda b: b.note_record(note_id))
+        if rec is None or rec.summary.status != "candidate":
+            raise _Refuse("not a pending candidate")
+        by = actor_id("chat", self._session_key(self._session_id))
+
+        def write(b) -> None:
+            service = ReviewService(b)
+            (service.accept if decision is Decision.ACCEPTED else service.reject)(
+                note_id, decided_by=by
+            )
+
+        self._queue_write("review", write)
+        st.listed.discard(note_id)
+        return {"ok": True, "queued": True, "decision": decision.value}
+
+    def _memory_review_accept(self, args) -> dict:
+        return self._decide(args, Decision.ACCEPTED)
+
+    def _memory_review_reject(self, args) -> dict:
+        return self._decide(args, Decision.REJECTED)
+
+    def _memory_link(self, args) -> dict:
+        try:
+            link = LinkKind(args.get("kind").strip().lower())
+        except (ValueError, AttributeError):
+            raise _Refuse(
+                "kind must be supports, refines, contradicts or related"
+            ) from None
+        a, b = self._resolve_id(args.get("a")), self._resolve_id(args.get("b"))
+        if a == b:
+            raise _Refuse("a note cannot be linked to itself")
+
+        def both_live(backend) -> bool:
+            recs = [backend.note_record(i) for i in (a, b)]
+            return all(r is not None and r.summary.status == "live" for r in recs)
+
+        if not self._read(both_live):
+            raise _Refuse("both notes must be live")
+        plan = CommitPlan(
+            Origin.AGENT_TOOL, datetime.now(UTC), links=(PlannedLink(link, a, b),)
+        )
+        self._queue_write("link", lambda backend: backend.commit(plan))
+        return {"ok": True, "queued": True, "link": link.value}
 
     # -- extraction: capture hooks (synchronous, fast, never raise) ----------------------------
 

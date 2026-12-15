@@ -47,6 +47,11 @@ GRAPH_CALLS = frozenset(
         "batch_state",
         "commit",
         "mark_batch",
+        "list_notes",
+        "note_record",
+        "pending_count",
+        "record_review",
+        "retract",
     }
 )
 

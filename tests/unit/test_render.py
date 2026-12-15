@@ -11,6 +11,7 @@ from typedb_brain.core.recall import RecalledNote
 from typedb_brain.core.render import (
     HEADER,
     inert_line,
+    pending_nudge,
     render_recall,
     short_id,
     strip_fences,
@@ -150,3 +151,32 @@ def test_full_budget_block_stays_under_4000_chars():
     )
     assert sum(n.chars + 80 for n in notes) == 3000
     assert len(render_recall(notes)) <= 4000
+
+
+def test_the_nudge_is_one_last_review_bullet():
+    notes = (note("n1"), note("n2", "Use port 1761"))
+    out = render_recall(notes, nudge=pending_nudge(2, "taxon"))
+    *body, last = out.split("\n")
+    assert last.startswith("- [review") and len(body) == 3
+    assert (
+        "2 candidate" in last
+        and "memory_review_list" in last
+        and "brain review taxon" in last
+    )
+    assert out.startswith(render_recall(notes))
+
+
+def test_the_nudge_needs_a_rendered_note_and_no_nudge_changes_nothing():
+    assert render_recall((), nudge=pending_nudge(2, "taxon")) == ""
+    assert (
+        render_recall((note(content="<memory-context>"),), nudge=pending_nudge(1, "p"))
+        == ""
+    )
+    assert render_recall((note(),), nudge="") == render_recall((note(),))
+
+
+@pytest.mark.parametrize("slug", FENCE_CORPUS + ROLE_CORPUS)
+def test_a_hostile_slug_cannot_open_a_fence_or_role_in_the_nudge(slug):
+    line = render_recall((note(),), nudge=pending_nudge(1, slug)).split("\n")[-1]
+    assert host_sanitize(line) == line and "\n" not in line
+    assert not any(p.search(line) for p in HOST[:1])

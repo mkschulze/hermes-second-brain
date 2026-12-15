@@ -22,6 +22,7 @@ from .fakes import (
     SLUG,
     UNSET,
     join_warmup,
+    make_note,
 )
 
 pytestmark = pytest.mark.hermes
@@ -354,3 +355,84 @@ def test_queue_prefetch_is_a_no_op(make):
     h = make()
     assert h.provider.queue_prefetch("anything", session_id="s1") is None
     assert h.fake.calls == 0
+
+
+# -- the pending nudge (D-20, R-6) ---------------------------------------------------------
+
+
+def seed_pending(h, n=2):
+    from datetime import UTC, datetime
+
+    for i in range(n):
+        h.fake.graph.notes[f"n_{i:012x}"] = {
+            "kind": "user_preference",
+            "content": f"Candidate rule {i}",
+            "valid_from": datetime(2026, 12, 1, tzinfo=UTC),
+            "origin": "extraction",
+            "vector": None,
+            "concepts": (),
+        }
+
+
+def pending_calls(h):
+    return [c for c in h.fake.graph_calls if c[1] == "pending_count"]
+
+
+def test_the_first_block_of_a_session_carries_the_nudge_once(make):
+    h = make(notes=(N1, N2, make_note("n3", "third note")))
+    seed_pending(h)
+    first = h.manager.prefetch_all("deploy the brain", session_id="s1")
+    last = first.split("\n")[-1]
+    assert last.startswith("- [review") and "2 candidate" in last
+    assert "memory_review_list" in last and f"brain review {SLUG}" in last
+    h.fake.notes = (*h.fake.notes, make_note("n4", "fourth note"))
+    second = h.manager.prefetch_all("deploy the brain again", session_id="s1")
+    assert second != "" and "[review" not in second
+    assert (
+        len(pending_calls(h)) == 1
+    )  # the count is read once, never on later prefetches
+
+
+def test_a_new_session_after_a_reset_is_nudged_again(make):
+    h = make()
+    seed_pending(h, 1)
+    assert "1 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s1")
+    h.provider.on_session_switch("s2", parent_session_id="s1", reset=True)
+    assert "1 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s2")
+    assert len(pending_calls(h)) == 2
+
+
+def test_no_pending_candidates_means_no_line(make):
+    h = make()
+    assert "[review" not in h.manager.prefetch_all("deploy the brain", session_id="s1")
+
+
+def test_an_empty_recall_leaves_the_nudge_for_the_next_block(make):
+    h = make(notes=())
+    seed_pending(h)
+    assert h.manager.prefetch_all("deploy the brain", session_id="s1") == ""
+    assert pending_calls(h) == []
+    h.fake.notes = (N1,)
+    assert "2 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s1")
+
+
+def test_a_failing_pending_count_costs_the_nudge_not_the_notes(make):
+    h = make()
+    seed_pending(h)
+
+    def boom():
+        raise ReadFailed("CXN04")
+
+    h.fake.graph.pending_count = boom
+    out = h.manager.prefetch_all("deploy the brain", session_id="s1")
+    assert "first note" in out and "[review" not in out
+    assert not h.provider._breaker.is_open
+    assert not any(handle.is_closed for handle in h.factory.handles)  # no Backend dropped
+
+
+def test_prefetch_latency_with_the_nudge_stays_in_the_deadline(make):
+    h = make()
+    seed_pending(h)
+    t0 = time.monotonic()
+    h.manager.prefetch_all("deploy the brain", session_id="s1")
+    assert time.monotonic() - t0 < 1.5

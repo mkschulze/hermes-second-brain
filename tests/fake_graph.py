@@ -6,10 +6,11 @@ recall_read.exclusion_reasons: retracted > rejected > superseded > candidate.
 
 import math
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 from typedb_brain.core.extraction_model import BatchState, CommitPlan, Neighbour
-from typedb_brain.core.identifiers import ExtractionState
+from typedb_brain.core.identifiers import Decision, ExtractionState
+from typedb_brain.core.ports import NoteRecord, NoteSummary
 
 STEERING = frozenset({"user_preference", "architectural_rule"})
 RETRACTED_CONTENT = "[retracted]"
@@ -29,6 +30,7 @@ class FakeGraph:
         self.supersessions: list[tuple[str, str]] = []
         self.derivations: list = []
         self.decisions: dict[str, set[str]] = {}
+        self.decided_by: dict[str, str] = {}
         self.retractions: dict[str, tuple[str, bool]] = {}
         self.batches: dict[str, dict] = {}
         self.read_error: Exception | None = None  # knob: raised by every read
@@ -89,6 +91,74 @@ class FakeGraph:
                 )
         return sorted(found, key=lambda x: (-x.score, x.note_id))[:limit]
 
+    def _full_status(self, note_id: str) -> str:
+        """retracted > rejected > superseded > candidate > live, as recall_read.exclusion_reasons orders them."""
+        d = self.decisions.get(note_id, set())
+        if note_id in self.retractions:
+            return "retracted"
+        if "rejected" in d:
+            return "rejected"
+        if any(o == note_id for _, o in self.supersessions):
+            return "superseded"
+        if self.notes[note_id]["kind"] in STEERING and "accepted" not in d:
+            return "candidate"
+        return "live"
+
+    def _summary(self, note_id: str) -> NoteSummary:
+        n = self.notes[note_id]
+        return NoteSummary(
+            note_id,
+            n["kind"],
+            self._full_status(note_id),
+            n["valid_from"],
+            n["content"],
+        )
+
+    def list_notes(self, *, pending_only: bool = False) -> list[NoteSummary]:
+        self._read()
+        found = [self._summary(i) for i in self.notes]
+        return [s for s in found if not pending_only or s.status == "candidate"]
+
+    def pending_count(self) -> int:
+        self._read()
+        return sum(
+            1
+            for i, n in self.notes.items()
+            if n["kind"] in STEERING and self._full_status(i) == "candidate"
+        )
+
+    def note_record(self, note_id: str) -> NoteRecord | None:
+        self._read()
+        if note_id not in self.notes:
+            return None
+        n, d = self.notes[note_id], self.decisions.get(note_id, set())
+        decision = next(iter(sorted(d)), None)
+        retraction = self.retractions.get(note_id)
+        return NoteRecord(
+            summary=self._summary(note_id),
+            origin=n["origin"],
+            recorded_at=n["valid_from"],
+            content_hash="",
+            review=None
+            if decision is None
+            else (decision, self.decided_by.get(note_id, ""), datetime.now(UTC)),
+            retraction=None
+            if retraction is None
+            else (retraction[0], datetime.now(UTC), None),
+            supersedes=tuple(o for nw, o in self.supersessions if nw == note_id),
+            superseded_by=tuple(nw for nw, o in self.supersessions if o == note_id),
+            links=tuple(
+                (k, t if s == note_id else s)
+                for k, s, t in self.links
+                if note_id in (s, t)
+            ),
+            derivations=tuple(
+                (x.session_id, x.evidence_role and x.evidence_role.value, None)
+                for x in self.derivations
+                if x.note_id == note_id
+            ),
+        )
+
     def batch_state(self, batch_key: str) -> BatchState | None:
         self._read()
         b = self.batches.get(batch_key)
@@ -130,6 +200,7 @@ class FakeGraph:
                 changed = True
         for r in plan.reviews:
             self.decisions.setdefault(r.note_id, set()).add(r.decision.value)
+            self.decided_by[r.note_id] = r.decided_by
             changed = True
         for r in plan.retractions:
             if r.note_id in self.notes and r.note_id not in self.retractions:
@@ -148,6 +219,35 @@ class FakeGraph:
             }
             changed = True
         return changed
+
+    def record_review(
+        self, note_id: str, decision: Decision, *, decided_by: str
+    ) -> bool:
+        """First decision wins, like the Repository."""
+        if note_id not in self.notes or self.decisions.get(note_id, set()) & {
+            "accepted",
+            "rejected",
+        }:
+            return False
+        self.decisions.setdefault(note_id, set()).add(decision.value)
+        self.decided_by[note_id] = decided_by
+        return True
+
+    def retract(
+        self,
+        note_id: str,
+        *,
+        retracted_by: str,
+        reason: str | None = None,
+        redact: bool = True,
+    ) -> bool:
+        if note_id not in self.notes or note_id in self.retractions:
+            return False
+        self.retractions[note_id] = (retracted_by, redact)
+        if redact:
+            self.notes[note_id]["content"] = RETRACTED_CONTENT
+            self.notes[note_id]["vector"] = None
+        return True
 
     def mark_batch(
         self,
