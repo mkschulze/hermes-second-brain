@@ -7,6 +7,9 @@ _CODE = re.compile(r"\[([A-Z]{2,4}\d+)\]")
 
 def error_code(e: BaseException) -> str:
     """First [CODE] of a driver error, else the class name; never the message (it echoes keys and values)."""
+    code = getattr(e, "code", None)
+    if isinstance(e, BrainError) and isinstance(code, str):
+        return code  # ReadFailed/WriteFailed already carry a sanitised driver code
     msg = getattr(e, "message", "") or ""
     m = _CODE.search(msg)
     return m.group(1) if m else type(e).__name__
