@@ -240,11 +240,26 @@ def test_query_and_context_reach_the_embedder_as_clean_text():
         {"max_notes": 0},
         {"rrf_k": 0},
         {"factor_min": 1.3},
+        {"half_life_project_fact_days": 0},
+        {"half_life_learned_workflow_days": -1.0},
+        {"stale_after_days": 0},
+        {"stale_factor": math.nan},
+        {"w_vector": math.nan},
+        {"w_concept": math.inf},
+        {"vector_limit": 5000},
+        {"floor": "0.5"},
     ],
 )
 def test_config_validation(change):
     with pytest.raises(ValueError):
         dataclasses.replace(BASE, **change)
+
+
+def test_vector_limit_cap_matches_the_query_layer():
+    from typedb_brain.adapters.typedb.queries import MAX_VECTOR_LIMIT
+    from typedb_brain.core.recall import VECTOR_LIMIT_CAP
+
+    assert VECTOR_LIMIT_CAP == MAX_VECTOR_LIMIT
 
 
 def test_for_model_uses_the_calibrated_floors():

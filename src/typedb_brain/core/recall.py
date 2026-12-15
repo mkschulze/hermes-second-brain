@@ -24,6 +24,10 @@ from .trace import CandidateTrace, RecallTrace
 CALIBRATED_FLOORS = MappingProxyType({"google/embeddinggemma-300m": (0.42, 0.42)})
 
 
+# Mirrors adapters.typedb.queries.MAX_VECTOR_LIMIT (core cannot import adapters; a unit test pins them equal).
+VECTOR_LIMIT_CAP = 1000
+
+
 @dataclass(frozen=True)
 class RecallConfig:
     floor: float = 0.42
@@ -49,6 +53,27 @@ class RecallConfig:
     expansion: bool = True
 
     def __post_init__(self) -> None:
+        for name in (
+            "floor",
+            "floor_low",
+            "half_life_project_fact_days",
+            "half_life_learned_workflow_days",
+            "stale_after_days",
+            "stale_factor",
+            "w_vector",
+            "w_concept",
+        ):
+            v = getattr(self, name)  # real numbers only: a str would pass float() later
+            if type(v) not in (int, float) or not math.isfinite(v):
+                raise ValueError(f"{name} must be a finite number")
+        for name in (
+            "half_life_project_fact_days",
+            "half_life_learned_workflow_days",
+            "stale_after_days",
+            "stale_factor",
+        ):
+            if getattr(self, name) <= 0:  # a zero half-life divides by zero in rank
+                raise ValueError(f"{name} must be > 0")
         threshold_literal(self.floor)
         threshold_literal(self.floor_low)
         if self.floor_low > self.floor:
@@ -63,6 +88,8 @@ class RecallConfig:
         ):
             if type(getattr(self, name)) is not int or getattr(self, name) < 1:
                 raise ValueError(f"{name} must be an int >= 1")
+        if self.vector_limit > VECTOR_LIMIT_CAP:
+            raise ValueError(f"vector_limit must be <= {VECTOR_LIMIT_CAP}")
         if type(self.hub_cap) is not int or self.hub_cap < 0:
             raise ValueError("hub_cap must be an int >= 0")
         if type(self.note_overhead) is not int or self.note_overhead < 0:
