@@ -442,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     finally:
         driver.close()
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", "utf-8"
     )
