@@ -52,7 +52,7 @@
 - [x] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped, hung or slow service costs at most one recall-deadline stall (~1.5 s) per breaker cool-off window and ~no latency after that (amended 2026-12-15), and recall resumes after recovery
 - [x] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
 - [x] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
-- [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval)
+- [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval when a recent user turn supports it; otherwise the note is a candidate — amended 2026-12-15, Phase 5 discuss)
 
 ### Extraction
 
