@@ -318,18 +318,33 @@ def test_an_absent_database_is_retried_once_per_cooloff_and_never_created(make):
 
 
 def test_prefetch_is_empty_until_the_embedder_is_ready_then_recovers(make):
-    h = make(available=False)
+    h = make(available=False, cooloff_s=0.3)
     assert len(h.embedder_calls) == 1  # the initialize warm-up found no cached model
-    out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
-    assert out == "" and h.provider.recall_status() is None and took < 0.05
+    # ... and opened the breaker: no warm-up thread per prompt inside the cool-off window (WR-05)
+    for _ in range(3):
+        out, took = timed(h.manager.prefetch_all, QUERY, session_id="s1")
+        assert out == "" and h.provider.recall_status() is None and took < 0.25
     join_warmup()
-    assert len(h.embedder_calls) == 2  # exactly one restart
+    assert len(h.embedder_calls) == 1
+    time.sleep(0.35)
+    h.provider.prefetch(QUERY, session_id="s1")  # the window ended: exactly one restart
+    join_warmup()
+    assert len(h.embedder_calls) == 2
     h.available = True
+    time.sleep(0.35)
     h.provider.prefetch(QUERY, session_id="s1")
     join_warmup()
     assert len(h.embedder_calls) == 3
     assert h.provider.prefetch(QUERY, session_id="s1") != ""
     assert h.fake.calls == 1  # recall never ran while the model was missing
+
+
+def test_a_missing_model_does_not_spawn_a_warmup_per_prompt(make):
+    h = make(ctx="cron", available=False, cooloff_s=30.0)
+    for _ in range(10):
+        assert h.provider.prefetch(QUERY, session_id="s1") == ""
+    join_warmup()
+    assert len(h.embedder_calls) == 1
 
 
 def test_queue_prefetch_is_a_no_op(make):

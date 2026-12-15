@@ -146,11 +146,12 @@ class TypeDBBrainProvider(MemoryProvider):
 
         Problems are fixed texts or SettingsError messages (variable names only), never a value.
         """
-        # imported here: module import must not need a Hermes config or secret scope
-        from agent.secret_scope import get_secret
-        from hermes_cli.config import cfg_get, load_config_readonly
-
         try:
+            # imported here: module import must not need a Hermes config or secret scope; a Hermes upgrade
+            # that moves these modules turns memory off instead of raising into the host (WR-06)
+            from agent.secret_scope import get_secret
+            from hermes_cli.config import cfg_get, load_config_readonly
+
             raw = cfg_get(load_config_readonly(), "memory", "project")
         except Exception:  # noqa: BLE001 - a broken config means memory off, never a crash in agent init
             return None, None, _CONFIG_UNREADABLE
@@ -206,8 +207,14 @@ class TypeDBBrainProvider(MemoryProvider):
             self._disabled = True
             return
         if self._ctx == "primary":  # D-12, R-4: only the exact string writes
-            self._writer = spawn_context_thread(self._drain, name=_WRITER_NAME)
-            self._writer.start()
+            try:
+                writer = spawn_context_thread(self._drain, name=_WRITER_NAME)
+                writer.start()
+                self._writer = writer
+            except (
+                RuntimeError
+            ):  # no thread to be had: memory is read-only rather than a crash
+                log.warning("typedb_brain writer not started code=RuntimeError")
         if self._ctx in (
             "primary",
             "cron",
@@ -305,8 +312,11 @@ class TypeDBBrainProvider(MemoryProvider):
             if self._warm_thread is not None and self._warm_thread.is_alive():
                 return
             thread = spawn_context_thread(self._warm, name=_WARM_NAME)
+            try:
+                thread.start()
+            except RuntimeError:
+                return
             self._warm_thread = thread
-            thread.start()
 
     def _warm(self) -> None:
         """Open the Backend and load (never download) the cached model; failures are absorbed."""
@@ -319,10 +329,9 @@ class TypeDBBrainProvider(MemoryProvider):
                 Path(self._model_dir) if self._model_dir else default_model_dir()
             )
             embedder = self._make_embedder(backend.embedding, model_dir)
-            downloaded = False
             # D-03, R-4: only the exact string "primary" downloads, and once per instance
             if not embedder.load() and self._ctx == "primary" and not self._fetched:
-                self._fetched = downloaded = True
+                self._fetched = True
                 self._post_notice(
                     _MODEL,
                     f"typedb_brain: downloading the embedding model {backend.embedding.model_id} "
@@ -346,8 +355,8 @@ class TypeDBBrainProvider(MemoryProvider):
             if embedder.ready:
                 self._embedder = embedder
                 self._recovered()
-            elif downloaded:
-                self._count_failure(RuntimeError)
+            else:  # no model yet: one retry per cool-off window, never a thread per prompt (WR-05)
+                self._breaker.trip()
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
             # a model-load failure says nothing about TypeDB: keep the healthy connection (CR-01)
             self._backend_error(
@@ -371,7 +380,12 @@ class TypeDBBrainProvider(MemoryProvider):
             return ""
         if self._embedder is None or not self._embedder.ready:  # D-06
             warm = self._warm_thread
-            if not (warm and warm.is_alive()) and self._breaker.allow():
+            # R-4: other contexts never warm up, here as in initialize()
+            if (
+                self._ctx in ("primary", "cron")
+                and not (warm and warm.is_alive())
+                and self._breaker.allow()
+            ):
                 self._start_warm()  # also the once-per-cool-off retry of an absent database (R-1)
             return ""
         try:

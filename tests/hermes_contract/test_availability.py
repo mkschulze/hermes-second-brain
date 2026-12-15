@@ -2,6 +2,7 @@
 
 import json
 import socket
+import sys
 
 import pytest
 
@@ -145,3 +146,15 @@ def test_memory_project_survives_hermes_own_config_rewrite(
     _write_config(scratch_home, {"provider": "typedb_brain", "project": "my_proj"})
     save_config(load_config())
     assert cfg_get(load_config_readonly(), "memory", "project") == "my_proj"
+
+
+@pytest.mark.parametrize("module", ["hermes_cli.config", "agent.secret_scope"])
+def test_a_moved_hermes_module_turns_memory_off_without_raising(
+    hermes_src, scratch_home, monkeypatch, module
+):
+    p = _provider(scratch_home, monkeypatch)
+    monkeypatch.setitem(sys.modules, module, None)  # the import now raises ImportError
+    assert p.is_available() is False
+    assert p.unavailable_reason() == "Hermes config is not readable; memory is off"
+    p.initialize("s1", hermes_home=str(scratch_home), agent_context="primary")
+    assert p._disabled and p._writer is None

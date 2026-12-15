@@ -59,8 +59,13 @@ def test_the_download_goes_to_the_default_dir_or_the_override(
 def test_only_the_exact_primary_context_downloads(make, ctx):
     h = make(ctx=ctx, available=False, cooloff_s=0.05, fetch=fetching(), manager=False)
     time.sleep(0.1)
-    h.provider.prefetch(QUERY, session_id="s1")  # a prefetch-triggered warm-up
+    h.provider.prefetch(
+        QUERY, session_id="s1"
+    )  # a prefetch-triggered warm-up, cron only (R-4)
     join_warmup()
+    assert (len(h.embedder_calls) > 0) is (
+        ctx == "cron"
+    )  # no other context ever starts one
     assert fetches(h) == []
     assert h.provider.prefetch(QUERY, session_id="s1") == ""
     assert not [e for e in h.events if e[0] == "notice" and e[1].endswith(".model")]
