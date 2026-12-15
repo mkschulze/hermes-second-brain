@@ -196,6 +196,17 @@ def test_value_errors_in_other_methods(guarded):
         guarded.add_derivation("n1", source_kind=SourceKind.SESSION, source_id="s 1")
 
 
+def test_concept_names_are_folded_at_the_write_boundary():
+    driver = FakeDriver()
+    repo = Repository(driver, OpenProject("test_x", 1, TEST_EMBEDDING))
+    clean = SecretFilter(exact_values=lambda: ()).clean
+    repo.add_concept(clean("  ELSTER "))
+    repo.add_concept(clean("ＴａｘＯｎ"))  # fullwidth: NFKC folds it to ASCII
+    assert [rows for _, rows in driver.queries] == [[{"n": "elster"}], [{"n": "taxon"}]]
+    with pytest.raises(ValueError):
+        repo.add_concept(clean("   "))
+
+
 def test_repository_needs_an_open_project():
     with pytest.raises(TypeError):
         Repository(ExplodingDriver(), "test_x")

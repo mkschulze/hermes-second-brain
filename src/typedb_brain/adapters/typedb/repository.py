@@ -10,6 +10,7 @@ import hashlib
 import logging
 import math
 import time
+import unicodedata
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -25,7 +26,7 @@ from ...core.identifiers import (
     parse_external_ref,
     parse_id,
 )
-from ...core.secrets import ensure_clean
+from ...core.secrets import CleanText, ensure_clean
 from . import queries
 from .connection import OpenProject
 from .errors import WriteFailed, error_code
@@ -94,6 +95,14 @@ def _vector(value: object, dim: int) -> list[float]:
     return vec
 
 
+def _canon(text: CleanText) -> str:
+    """Concept names are stored lower-case NFKC and stripped, the form recall searches for (WR-02)."""
+    canon = unicodedata.normalize("NFKC", str(text)).lower().strip()
+    if not canon:
+        raise ValueError("concept name must not be empty")
+    return canon
+
+
 class Repository:
     def __init__(
         self,
@@ -152,9 +161,8 @@ class Repository:
         return _utc(recorded_at if recorded_at is not None else self._clock())
 
     def add_concept(self, name: str) -> bool:
-        """Insert a concept unless it exists; True when written."""
-        text = ensure_clean(name)
-        row = [{"n": str(text)}]
+        """Insert a concept unless it exists; True when written. The name is folded (_canon)."""
+        row = [{"n": _canon(ensure_clean(name))}]
 
         def work(q):
             return 0 if q(queries.CONCEPT_EXISTS, row) else q(queries.PUT_CONCEPT, row)
@@ -167,13 +175,13 @@ class Repository:
         False for a replay and for a note that does not exist.
         """
         note_id = parse_id(note_id)
-        text = ensure_clean(concept_name)
+        name = _canon(ensure_clean(concept_name))
 
         def work(q):
             if not q(queries.NOTE_EXISTS, [{"i": note_id}]):
                 return 0
-            q(queries.PUT_CONCEPT, [{"n": str(text)}])
-            row = [{"i": note_id, "n": str(text)}]
+            q(queries.PUT_CONCEPT, [{"n": name}])
+            row = [{"i": note_id, "n": name}]
             return 0 if q(queries.MENTION_EXISTS, row) else q(queries.PUT_MENTION, row)
 
         return self._write(work) > 0
