@@ -7,6 +7,7 @@ Every driver failure leaves here as a BrainError carrying a code only (D-08, D-1
 import datetime as dtm
 import logging
 from collections.abc import Sequence
+from types import MappingProxyType
 
 from .adapters.typedb.connection import OpenProject, inspect_project, open_project
 from .adapters.typedb.errors import BrainError, ReadFailed, WriteFailed, error_code
@@ -34,7 +35,9 @@ WRITE_TIMEOUT_MS = 5000
 EXTRACT_TIMEOUT_MS = 10_000
 
 # dedup neighbour policy (D-13): live, candidate and rejected notes are neighbours, never retracted or superseded ones
-_NEIGHBOUR_STATUS = {None: "live", "candidate": "candidate", "rejected": "rejected"}
+_NEIGHBOUR_STATUS = MappingProxyType(
+    {None: "live", "candidate": "candidate", "rejected": "rejected"}
+)
 
 
 def _close(driver) -> None:
