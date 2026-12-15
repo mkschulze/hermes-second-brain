@@ -452,6 +452,17 @@ def test_the_capture_takes_the_newest_messages_within_the_cap(make):
     assert lead == chunk[-256:]  # the end of the message before the cut
 
 
+def test_tool_output_is_cut_before_it_counts_against_the_cap(make):
+    from typedb_brain.hermes_plugin import _TOOL_RAW, TypeDBBrainProvider
+
+    rows = [{"role": "user", "content": "what is the port of the brain database?"}]
+    rows += [{"role": "tool", "content": "t" * 100_000}] * 10  # 1 MB of tool output
+    rows.append({"role": "user", "content": "and the user of it?"})
+    picked, _, skipped = TypeDBBrainProvider._newest(rows)
+    assert skipped == 0 and len(picked) == 12  # the older user turn is not pushed out
+    assert all(len(r["content"]) == _TOOL_RAW for r in picked if r["role"] == "tool")
+
+
 def test_a_huge_history_still_spools_its_newest_window(make):
     h = make(available=False)
     msgs = [
