@@ -134,6 +134,9 @@ class RecalledNote:
     valid_from: datetime
     score: float
     chars: int
+    status: (
+        str  # "stale" when unused for more than stale_after_days, else "current" (R-3)
+    )
 
 
 @dataclass(frozen=True)
@@ -477,6 +480,7 @@ class RecallEngine:
                 run.scored[i].details.valid_from,
                 run.scored[i].final,
                 len(run.scored[i].details.content),
+                "stale" if run.scored[i].factors["staleness"] < 1.0 else "current",
             )
             for i in run.injected
         )

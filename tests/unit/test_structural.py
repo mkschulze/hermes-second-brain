@@ -202,8 +202,8 @@ def _is_broad(handler):
 def test_driver_errors_are_never_formatted_or_logged_with_tracebacks():
     offenders, checked = [], 0
     for rel, tree in _trees():
-        if rel.parts[0] not in ("adapters", "core", "cli"):
-            continue
+        if len(rel.parts) > 1 and rel.parts[0] not in ("adapters", "core", "cli"):
+            continue  # package-root modules (backend.py, hermes_plugin.py, __init__.py) are scanned too
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 if any(k.arg == "exc_info" for k in node.keywords):
