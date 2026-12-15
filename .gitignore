@@ -11,3 +11,6 @@ dist/
 
 # Eval embedding cache (regenerable; never commit)
 .eval-cache/
+
+# Pinned Hermes checkouts for the contract and E2E tiers (regenerable with scripts/hermes-ref-up)
+/.hermes-ref*/

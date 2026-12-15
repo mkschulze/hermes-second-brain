@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Clone (or update) Hermes at a pinned commit into a gitignored .hermes-ref* directory.
+# usage: scripts/hermes-ref-up [--venv] [COMMIT [DIR]]
+#   COMMIT defaults to versions.toml [hermes].commit, DIR to .hermes-ref (must start with .hermes-ref).
+#   --venv also builds DIR/.venv: Hermes editable plus this project's runtime pins (not this project itself).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+venv=0
+if [ "${1:-}" = "--venv" ]; then venv=1; shift; fi
+
+read_pin() { uv run --quiet python -c "import tomllib; print(tomllib.load(open('versions.toml','rb'))['hermes']['$1'])"; }
+commit="${1:-$(read_pin commit)}"
+dir="${2:-.hermes-ref}"
+repo="$(read_pin repo)"
+
+case "$dir" in
+  .hermes-ref*) ;;
+  *) echo "hermes-ref-up: DIR must start with .hermes-ref (got '$dir')" >&2; exit 2 ;;
+esac
+case "$dir" in
+  */*|*..*) echo "hermes-ref-up: DIR must be a plain name inside the repository (got '$dir')" >&2; exit 2 ;;
+esac
+if ! [[ "$commit" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "hermes-ref-up: COMMIT must be a full 40-character SHA (got '$commit')" >&2; exit 2
+fi
+
+[ -d "$dir" ] || git clone --quiet --filter=blob:none "$repo" "$dir"
+git -C "$dir" fetch --quiet origin
+git -C "$dir" checkout --quiet --detach "$commit"
+echo "hermes-ref-up: $dir at $(git -C "$dir" rev-parse HEAD)"
+
+if [ "$venv" = 1 ]; then
+  [ -d "$dir/.venv" ] || uv venv --quiet --python 3.14 "$dir/.venv"
+  # uv pip ignores the [tool.uv] overrides of an editable; Hermes needs these to resolve (its pyproject, 750c82d)
+  ovr="$(mktemp)"; trap 'rm -f "$ovr"' EXIT
+  printf '%s\n' 'pynacl>=1.6,<1.7' 'cryptography==50.0.2' 'Pillow==13.0.0' >"$ovr"
+  uv pip install --quiet --python "$dir/.venv/bin/python" --overrides "$ovr" -e "$dir" -r pyproject.toml
+  echo "hermes-ref-up: venv ready at $dir/.venv"
+fi
