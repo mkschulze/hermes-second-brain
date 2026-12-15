@@ -427,7 +427,9 @@ def test_a_failing_pending_count_costs_the_nudge_not_the_notes(make):
     out = h.manager.prefetch_all("deploy the brain", session_id="s1")
     assert "first note" in out and "[review" not in out
     assert not h.provider._breaker.is_open
-    assert not any(handle.is_closed for handle in h.factory.handles)  # no Backend dropped
+    assert not any(
+        handle.is_closed for handle in h.factory.handles
+    )  # no Backend dropped
 
 
 def test_prefetch_latency_with_the_nudge_stays_in_the_deadline(make):
