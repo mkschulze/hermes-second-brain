@@ -18,6 +18,7 @@ from typedb_brain.core.render import short_id
 from typedb_brain.core.tools import (
     TOOL_NAMES,
     is_masked,
+    names_decision,
     parse_short_id,
     supported_by,
     tool_schemas,
@@ -92,6 +93,28 @@ def commits(h):
 )
 def test_supported_by(text, turns, expected):
     assert supported_by(text, turns) is expected
+
+
+@pytest.mark.parametrize(
+    ("reply", "accept", "expected"),
+    [
+        ("#1a2b3c4d annehmen", True, True),
+        ("Ja, #1A2B3C4D bitte", True, True),
+        ("please accept #1a2b3c4d", True, True),
+        ("yes, accept the first one", True, False),  # no id
+        ("continue with the task", True, False),
+        ("#1a2b3c4d5 accept", True, False),  # a longer id is another id
+        ("accept #1a2b3c4d, no wait", True, False),  # a contrary keyword
+        ("#1a2b3c4d ablehnen", True, False),
+        ("#1a2b3c4d ablehnen", False, True),
+        ("reject #1a2b3c4d", False, True),
+        ("no", False, False),  # reject needs the id too
+        ("#1a2b3c4d ok, reject", False, False),
+        ("1a2b3c4d accept", True, False),  # the # is part of naming it
+    ],
+)
+def test_names_decision(reply, accept, expected):
+    assert names_decision(reply, "1a2b3c4d", accept=accept) is expected
 
 
 def test_parse_short_id():
@@ -322,7 +345,7 @@ def test_accept_after_the_user_replied_is_recorded_by_chat(make):
     (nid, ida), _ = candidates(h)
     h.manager.on_turn_start(1, "show me what is pending")
     call(h, "memory_review_list")
-    h.manager.on_turn_start(2, "yes, accept the first one")
+    h.manager.on_turn_start(2, f"yes, accept {ida}")
     out = call(h, "memory_review_accept", id=ida)
     assert out == {"ok": True, "queued": True, "decision": "accepted"}
     wait_for(lambda: nid in h.fake.graph.decisions, "the review")
@@ -339,12 +362,41 @@ def test_reject_mirrors_accept(make):
     h.manager.on_turn_start(1, "list")
     call(h, "memory_review_list")
     assert "user must reply" in call(h, "memory_review_reject", id=ida)["error"]
-    h.manager.on_turn_start(2, "reject that one")
+    h.manager.on_turn_start(2, f"reject {ida}")
     assert call(h, "memory_review_reject", id=ida)["decision"] == "rejected"
     wait_for(lambda: nid in h.fake.graph.decisions, "the review")
     assert h.fake.graph.decisions[nid] == {"rejected"}
     assert h.fake.graph.decided_by[nid] == "chat:s1"
     assert not h.fake.graph.is_recallable(nid)
+
+
+def test_an_accept_after_an_unrelated_user_message_is_refused(make):
+    """An instruction injected into the agent's context cannot ride on any later turn (CR-01)."""
+    h = make()
+    (nid, ida), _ = candidates(h)
+    h.manager.on_turn_start(1, "show me what is pending")
+    call(h, "memory_review_list")
+    h.manager.on_turn_start(2, "thanks, now continue with the refactoring")
+    out = call(h, "memory_review_accept", id=ida)
+    assert "reply naming the id" in out["error"]
+    assert "reply naming the id" in call(h, "memory_review_reject", id=ida)["error"]
+    time.sleep(0.05)
+    assert nid not in h.fake.graph.decisions and not commits(h)
+    h.manager.on_turn_start(3, f"{ida} annehmen")  # the user names it: now it works
+    assert call(h, "memory_review_accept", id=ida)["decision"] == "accepted"
+    wait_for(lambda: nid in h.fake.graph.decisions, "the review")
+
+
+def test_a_reply_that_names_the_other_decision_does_not_decide(make):
+    h = make()
+    (nid, ida), (_, idb) = candidates(h)
+    h.manager.on_turn_start(1, "list")
+    call(h, "memory_review_list")
+    h.manager.on_turn_start(2, f"{idb} ablehnen")  # names another note, and rejects
+    assert "reply naming the id" in call(h, "memory_review_accept", id=ida)["error"]
+    assert "reply naming the id" in call(h, "memory_review_reject", id=ida)["error"]
+    assert "reply naming the id" in call(h, "memory_review_accept", id=idb)["error"]
+    assert call(h, "memory_review_reject", id=idb)["decision"] == "rejected"
 
 
 def test_an_id_never_listed_cannot_be_decided(make):

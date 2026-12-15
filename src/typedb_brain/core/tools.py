@@ -25,12 +25,32 @@ _MASKED = re.compile(
     re.IGNORECASE,
 )
 _ID_NOTE = "a #short id shown in this session's recall or review output"
+# shortcut: a plain keyword test over the whole reply (DE+EN); a reply that accepts one note and rejects
+# another is refused for both, so the agent asks again. Upgrade to per-clause matching if users hit it.
+_ACCEPT_WORDS = re.compile(
+    r"\b(?:ja|yes|ok|okay|accept\w*|annehm\w*|\u00fcbernehm\w*|uebernehm\w*)\b",
+    re.IGNORECASE,
+)
+_REJECT_WORDS = re.compile(
+    r"\b(?:nein|no|reject\w*|ablehn\w*|verwerf\w*)\b", re.IGNORECASE
+)
 
 
 def parse_short_id(value: object) -> str | None:
     """'#1a2b3c4d' or '1a2b3c4d' -> '1a2b3c4d'; anything else None."""
     m = _SHORT_ID.fullmatch(value) if isinstance(value, str) else None
     return m.group(1).lower() if m else None
+
+
+def names_decision(reply: str, short: str, *, accept: bool) -> bool:
+    """True when the user's reply names `#<short>` and carries no keyword for the opposite decision (D-04).
+
+    Chat approval is the user's own words naming the candidate: a later unrelated turn is not intent.
+    """
+    named = re.search(rf"#{re.escape(short)}(?![0-9a-f])", reply, re.IGNORECASE)
+    return named is not None and not (
+        _REJECT_WORDS if accept else _ACCEPT_WORDS
+    ).search(reply)
 
 
 def is_masked(text: str) -> bool:
@@ -88,13 +108,13 @@ def tool_schemas() -> list[dict]:
         ),
         _tool(
             "memory_review_accept",
-            "Accept a listed candidate note, only after the user has replied to your list and said so.",
+            "Accept a listed candidate note, only after the user has replied to your list naming its #id and saying so.",
             {"id": note_id},
             ["id"],
         ),
         _tool(
             "memory_review_reject",
-            "Reject a listed candidate note, only after the user has replied to your list and said so.",
+            "Reject a listed candidate note, only after the user has replied to your list naming its #id and saying so.",
             {"id": note_id},
             ["id"],
         ),

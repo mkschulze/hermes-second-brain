@@ -57,6 +57,7 @@ from .core.secrets import FilterRefused, SecretFilter, env_secret_values
 from .core.tools import (
     TOOL_NAMES,
     is_masked,
+    names_decision,
     parse_short_id,
     supported_by,
     tool_schemas,
@@ -1041,6 +1042,16 @@ class TypeDBBrainProvider(MemoryProvider):
         if self._turn <= st.listed_at:
             raise _Refuse(
                 "the user must reply to the list first: ask them, then call again after their next message"
+            )
+        # the user's own latest reply must name this note and not say the opposite (D-04, SAFE-04): a later
+        # unrelated turn, or an instruction injected into the agent's context, is not intent
+        reply = st.turns[-1] if st.turns else ""
+        if not names_decision(
+            reply, short_id(note_id), accept=decision is Decision.ACCEPTED
+        ):
+            raise _Refuse(
+                f"ask the user to reply naming the id, for example '#{short_id(note_id)} "
+                f"{'accept' if decision is Decision.ACCEPTED else 'reject'}', then call again"
             )
         rec = self._read(lambda b: b.note_record(note_id))
         if rec is None or rec.summary.status != "candidate":
