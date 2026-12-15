@@ -20,8 +20,8 @@ from .rank import clamp, links_factor, rank_key, recency_factor, rrf, staleness_
 from .secrets import CleanText, ensure_clean
 from .trace import CandidateTrace, RecallTrace
 
-# Start values until the dev sweep (plan 03-13); keyed by embedder model id: (floor, floor_low) (D-11).
-CALIBRATED_FLOORS = MappingProxyType({"google/embeddinggemma-300m": (0.42, 0.35)})
+# Calibrated on the dev set on 2026-12-15 by the D-11 rule; keyed by embedder model id: (floor, floor_low).
+CALIBRATED_FLOORS = MappingProxyType({"google/embeddinggemma-300m": (0.42, 0.42)})
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,14 @@
+# Heldout target (D-07), set from the untuned first dev baseline before any tuning.
+[target]
+metric = "hit@5"
+value = 0.7163
+baseline = 0.8163
+baseline_file = "eval/results/dev-baseline-gemma.json"
+embedder = "google/embeddinggemma-300m"
+rule = "first dev baseline hit@5 point estimate minus 0.10 (D-07); the heldout passes when its hit@5 >= value"
+set_on = "2026-12-15"
+metrics_version = 1
+
+[invariants]
+stale_leak = 0
+cross_project_leaks = 0
