@@ -1,4 +1,4 @@
-"""The brain command (D-06): init, migrate, export, restore, recall."""
+"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes."""
 
 import argparse
 import json
@@ -14,6 +14,8 @@ from ..adapters.typedb.lifecycle import create_project_db, restore_project_db
 from ..adapters.typedb.migrate import migrate
 from ..adapters.typedb.recall_read import RecallReader
 from ..adapters.typedb.values import utc_now
+from ..backend import Backend
+from ..core.identifiers import parse_id
 from ..core.project import (
     DEFAULT_EMBEDDING,
     PRODUCTION_NAMING,
@@ -23,12 +25,15 @@ from ..core.project import (
     parse_slug,
 )
 from ..core.recall import RecallConfig, RecallEngine, RecallRequest
+from ..core.review import ReviewService
 from ..core.secrets import SecretFilter
 from ..infra.provision import ProvisionError, read_env_file
 from ..infra.settings import Settings, SettingsError, connect
+from . import notes as _notes
 
 _ENV_FILE = Path(".env")
 _ENV_PREFIX = "TYPEDB_BRAIN_"
+_MODEL_DIR_HELP = "embedding model cache (default: ~/.local/share/typedb_brain/models)"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -70,11 +75,34 @@ def _parser() -> argparse.ArgumentParser:
     recall.add_argument(
         "--trace", action="store_true", help="add the per-candidate recall trace"
     )
-    recall.add_argument(
-        "--model-dir",
-        type=Path,
-        help="embedding model cache (default: ~/.local/share/typedb_brain/models)",
+    recall.add_argument("--model-dir", type=Path, help=_MODEL_DIR_HELP)
+    status = sub.add_parser(
+        "status", help="note counts, review and extraction backlog (never writes)"
     )
+    status.add_argument("slug", type=parse_slug)
+    review = sub.add_parser(
+        "review", help="walk the pending candidates: accept, reject, skip, quit"
+    )
+    review.add_argument("slug", type=parse_slug)
+    notes = sub.add_parser("notes", help="list, show, edit or retract notes")
+    nsub = notes.add_subparsers(dest="notes_command", required=True)
+    nlist = nsub.add_parser("list", help="one line per note")
+    nlist.add_argument("slug", type=parse_slug)
+    nlist.add_argument("--pending", action="store_true", help="only the candidates")
+    nshow = nsub.add_parser("show", help="everything about one note")
+    nshow.add_argument("slug", type=parse_slug)
+    nshow.add_argument("note_id", type=parse_id)
+    nedit = nsub.add_parser("edit", help="correct a note: a new note supersedes it")
+    nedit.add_argument("slug", type=parse_slug)
+    nedit.add_argument("note_id", type=parse_id)
+    nedit.add_argument("text")
+    nedit.add_argument("--model-dir", type=Path, help=_MODEL_DIR_HELP)
+    nretract = nsub.add_parser(
+        "retract", help="redact a note's content and vector, keep its history"
+    )
+    nretract.add_argument("slug", type=parse_slug)
+    nretract.add_argument("note_id", type=parse_id)
+    nretract.add_argument("--reason")
     return parser
 
 
@@ -141,21 +169,27 @@ def _restore(driver, args, naming: NamePolicy) -> None:
     )
 
 
-def _recall(driver, args, naming: NamePolicy, embedder=None) -> None:
-    # fastembed is heavy to import and only recall needs it
+def _load_embedder(embedding: EmbeddingConfig, model_dir, embedder=None):
+    """The local embedder, loaded from the cache only; never downloads."""
+    # fastembed is heavy to import and only recall and edit need it
     from ..adapters.embedder import default_model_dir, select_embedder
 
+    model_dir = model_dir or default_model_dir()
+    embedder = embedder or select_embedder(embedding, cache_dir=model_dir)
+    if not embedder.load():
+        raise BrainError(
+            f"embedding model {embedding.model_id} is not in {model_dir}; this command never downloads. "
+            f"Fetch it once with: uv run python -m eval.models fetch --model {embedding.model_id}"
+        )
+    return embedder
+
+
+def _recall(driver, args, naming: NamePolicy, embedder=None) -> None:
     meta = inspect_project(driver, naming, args.slug)
     project = open_project(
         driver, naming, args.slug, embedding=meta.embedding
     )  # the version gate
-    model_dir = args.model_dir or default_model_dir()
-    embedder = embedder or select_embedder(meta.embedding, cache_dir=model_dir)
-    if not embedder.load():
-        raise BrainError(
-            f"embedding model {meta.embedding.model_id} is not in {model_dir}; recall never downloads. "
-            f"Fetch it once with: uv run python -m eval.models fetch --model {meta.embedding.model_id}"
-        )
+    embedder = _load_embedder(meta.embedding, args.model_dir, embedder)
     engine = RecallEngine(
         RecallReader(driver, project),
         embedder,
@@ -187,12 +221,40 @@ def _recall(driver, args, naming: NamePolicy, embedder=None) -> None:
     print(json.dumps(out, ensure_ascii=False))
 
 
+def _curate(driver, args, naming: NamePolicy, embedder, input_fn) -> int:
+    """status, review and notes: an existing project only (the version gate), one Backend on main's driver."""
+    meta = inspect_project(driver, naming, args.slug)
+    backend = Backend(
+        driver, open_project(driver, naming, args.slug, embedding=meta.embedding)
+    )
+    svc = ReviewService(backend)
+    if args.command == "status":
+        return _notes.status(svc)
+    if args.command == "review":
+        return _notes.review(svc, input_fn=input_fn)
+    cmd = args.notes_command
+    if cmd == "list":
+        return _notes.notes_list(svc, pending=args.pending)
+    if cmd == "show":
+        return _notes.notes_show(svc, args.note_id)
+    if cmd == "retract":
+        return _notes.notes_retract(svc, args.note_id, args.reason)
+    return _notes.notes_edit(
+        svc,
+        args.note_id,
+        args.text,
+        project=args.slug,
+        embedder=_load_embedder(meta.embedding, args.model_dir, embedder),
+    )
+
+
 def main(
     argv: list[str] | None = None,
     *,
     naming: NamePolicy = PRODUCTION_NAMING,
     settings: Settings | None = None,
     embedder=None,
+    input_fn=input,
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -210,6 +272,8 @@ def main(
     driver = None
     try:
         driver = connect(settings if settings is not None else _settings(args.env_file))
+        if args.command in ("status", "review", "notes"):
+            return _curate(driver, args, naming, embedder, input_fn)
         if args.command == "init":
             _init(driver, args, naming, embedding)
         elif args.command == "migrate":
