@@ -117,16 +117,38 @@ def forwarder(settings):
 
 
 def make_home(
-    tmp_path: Path, *, project: str | None, settings, address: str, model_dir: Path
+    tmp_path: Path,
+    *,
+    project: str | None,
+    settings,
+    address: str,
+    model_dir: Path,
+    extraction: dict | None = None,
 ) -> Path:
-    """A scratch HERMES_HOME: the plugin symlinked in, memory.provider set, credentials in a 0600 .env."""
+    """A scratch HERMES_HOME: the plugin symlinked in, memory.provider set, credentials in a 0600 .env.
+
+    extraction None switches memory.extraction off, so no earlier E2E test ever asks a model for anything;
+    a dict ({"base_url": ...}) switches it on and routes auxiliary.typedb_brain_extraction to that server.
+    Calling it again for the same tmp_path reuses the home (its plugin-data and spool survive).
+    """
     home = tmp_path / "hermes-home"
-    (home / "plugins").mkdir(parents=True)
-    (home / "plugins" / "typedb_brain").symlink_to(_SRC)
-    memory = {"provider": "typedb_brain"}
+    (home / "plugins").mkdir(parents=True, exist_ok=True)
+    if not (home / "plugins" / "typedb_brain").is_symlink():
+        (home / "plugins" / "typedb_brain").symlink_to(_SRC)
+    memory = {"provider": "typedb_brain", "extraction": extraction is not None}
     if project is not None:
         memory["project"] = project
-    (home / "config.yaml").write_text(json.dumps({"memory": memory}))  # JSON is YAML
+    config = {"memory": memory}
+    if extraction is not None:
+        config["auxiliary"] = {
+            "typedb_brain_extraction": {
+                "provider": "custom",
+                "base_url": extraction["base_url"],
+                "api_key": "fixture",
+                "model": "fixture-extraction",
+            }
+        }
+    (home / "config.yaml").write_text(json.dumps(config))  # JSON is YAML
     env = home / ".env"
     env.touch(mode=0o600)
     env.write_text(
@@ -150,6 +172,7 @@ class AgentRun:
         *,
         platform: str = "cli",
         cooloff_s: float = 2.0,
+        session_end: bool = False,
     ):
         (tmp_path / "home").mkdir(exist_ok=True)
         config = tmp_path / "agent.json"
@@ -160,6 +183,7 @@ class AgentRun:
                     "platform": platform,
                     "db_prefix": TEST_DB_PREFIX,
                     "cooloff_s": cooloff_s,
+                    "session_end": session_end,
                     "ready_timeout_s": 120,
                 }
             )
@@ -231,11 +255,21 @@ class AgentRun:
 
 @pytest.fixture
 def agent_run(hermes_venv_python, tmp_path, settings, model_dir, llm):
-    """start(project, forwarder, platform=...) -> AgentRun; killed on teardown."""
+    """start(project, forwarder, platform=..., extraction=False, session_end=False) -> AgentRun; killed on teardown.
+
+    extraction=True turns memory.extraction on and routes the extraction task to the fixture LLM;
+    session_end=True ends the session with agent.shutdown_memory_provider (on_session_end, then shutdown).
+    """
     runs: list[AgentRun] = []
 
     def start(
-        project, fwd, *, platform: str = "cli", cooloff_s: float = 2.0
+        project,
+        fwd,
+        *,
+        platform: str = "cli",
+        cooloff_s: float = 2.0,
+        extraction: bool = False,
+        session_end: bool = False,
     ) -> AgentRun:
         home = make_home(
             tmp_path,
@@ -243,6 +277,7 @@ def agent_run(hermes_venv_python, tmp_path, settings, model_dir, llm):
             settings=settings,
             address=f"127.0.0.1:{fwd.port}",
             model_dir=model_dir,
+            extraction={"base_url": llm.url} if extraction else None,
         )
         run = AgentRun(
             hermes_venv_python,
@@ -251,6 +286,7 @@ def agent_run(hermes_venv_python, tmp_path, settings, model_dir, llm):
             llm.url,
             platform=platform,
             cooloff_s=cooloff_s,
+            session_end=session_end,
         )
         runs.append(run)
         return run
