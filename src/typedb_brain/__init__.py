@@ -1,10 +1,10 @@
 """TypeDB-backed long-term memory for Hermes Agent."""
 
-from contextlib import suppress
-
 
 def register(ctx) -> None:
     """Hermes plugin entry point; hermes_plugin is imported here so `import typedb_brain` needs no Hermes."""
+    from contextlib import suppress
+
     from .hermes_plugin import (
         EXTRACTION_DESCRIPTION,
         EXTRACTION_MODEL,

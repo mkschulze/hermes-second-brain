@@ -262,7 +262,8 @@ class TypeDBBrainProvider(MemoryProvider):
             log.warning("typedb_brain disabled code=%s", error_code(e))
             self._disabled = True
             return
-        if self._ctx == "primary":  # D-12, R-4: only the exact string writes
+        # D-12, R-4: only the exact string writes; D-21: initialize may run again, never a second writer
+        if self._ctx == "primary" and not (self._writer and self._writer.is_alive()):
             try:
                 writer = spawn_context_thread(self._drain, name=_WRITER_NAME)
                 writer.start()
@@ -557,7 +558,13 @@ class TypeDBBrainProvider(MemoryProvider):
     ) -> None:
         # messages and turn_author are accepted and never read: api_content carries the previous recall
         # block and tool output is out of scope (D-11)
-        if self._closed or self._writer is None or self._filter is None:
+        # D-21: gated on the context bound by the latest initialize(), not on a writer from an earlier one
+        if (
+            self._closed
+            or self._ctx != "primary"
+            or self._writer is None
+            or self._filter is None
+        ):
             return
         u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
         if not u.strip() and not a.strip():
