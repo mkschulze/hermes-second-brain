@@ -178,7 +178,8 @@ def _text(rng: random.Random, lang: str) -> str:
 
 def generate(n: int = 2000, seed: int = 7) -> list[Note]:
     rng = random.Random(seed)
-    kinds = list(NoteKind)
+    # Only the auto-approved kinds: review-gated kinds would never be recallable, so not distractors.
+    kinds = [NoteKind.PROJECT_FACT, NoteKind.LEARNED_WORKFLOW]
     seen: set[str] = set()
     notes = []
     for i in range(n):
