@@ -84,6 +84,7 @@ _BAD_SLUG = (
 _CONFIG_UNREADABLE = "Hermes config is not readable; memory is off"
 _SECRETS_UNREADABLE = "TypeDB credentials are not readable in this Hermes profile"
 
+_MAX_CHAIN = 8  # compression switches followed when looking for covered keys
 _MAX_SESSIONS = 64  # injected-id sets kept; the oldest session is dropped first (R-2)
 _WARM_NAME = "typedb-brain-warmup"
 _WRITER_NAME = "typedb-brain-writer"
@@ -321,6 +322,9 @@ class TypeDBBrainProvider(MemoryProvider):
         # guards _spooled, _periodic and _tail: the sync worker, the host's hook threads and the extract
         # thread all reach them; held for dictionary work only, never around the filter or file writes
         self._cap_lock = threading.Lock()
+        self._parents: dict[
+            str, str
+        ] = {}  # child session key -> parent key, set by a compression switch
         self._spool_root = spool_root
         self._window_turns = window_turns
         self._window_chars = window_chars
@@ -713,16 +717,35 @@ class TypeDBBrainProvider(MemoryProvider):
                 self._tools_state.pop(new_session_id, None)
 
     def _inherit_coverage(self, parent: str, child: str) -> None:
-        """Compression rotates the session id but keeps the preserved messages: the child starts with
-        everything the parent already spooled or extracted, so those messages are not sent again (EXTR-02)."""
+        """Compression rotates the session id but keeps the preserved messages (EXTR-02).
+
+        Only the link is recorded here: the parent's captures may still be queued, so its keys are
+        resolved when the child's own capture runs (_covered), after the queue has drained in order.
+        """
         try:
             p, c = self._session_key(parent), self._session_key(child)
-            if self._spool is not None and p != c:
+            if p != c:
                 with self._cap_lock:
-                    spooled = set(self._spooled.get(p, ()))
-                self._remember(c, self._spool.covered(p) | spooled)
+                    if c not in self._parents and len(self._parents) >= _MAX_SESSIONS:
+                        del self._parents[next(iter(self._parents))]
+                    self._parents[c] = p
         except Exception as e:  # noqa: BLE001 - a hook never raises into the host
             log.warning("typedb_brain session switch failed code=%s", error_code(e))
+
+    def _covered(self, sid: str) -> set[str]:
+        """Message keys already spooled or extracted for this session and, through compression
+        switches, for its ancestors (a few levels: compression can chain)."""
+        keys: set[str] = set()
+        cur: str | None = sid
+        for _ in range(_MAX_CHAIN):
+            if cur is None:
+                break
+            with self._cap_lock:
+                keys |= self._spooled.get(cur, set())
+                parent = self._parents.get(cur)
+            keys |= self._spool.covered(cur)
+            cur = parent
+        return keys
 
     # -- write path ----------------------------------------------------------------------------
 
@@ -1293,9 +1316,7 @@ class TypeDBBrainProvider(MemoryProvider):
                     skipped,
                     reason,
                 )
-            with self._cap_lock:
-                spooled = set(self._spooled.get(sid, ()))
-            done = self._spool.covered(sid) | spooled
+            done = self._covered(sid)
             turns = [
                 t
                 for t in eligible_turns(picked, self._filter, lead=lead)

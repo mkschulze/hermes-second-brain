@@ -210,6 +210,38 @@ def test_a_job_that_missed_the_start_scan_is_found_by_the_idle_rescan(
     wait_for(lambda: h.fake.graph.notes, "its note")
 
 
+def test_a_switch_during_a_busy_extract_thread_still_inherits_the_parents_capture(make):
+    """The parent's capture is still queued when compression switches the session (EXTR-02)."""
+    release = threading.Event()
+    llm = RecordedLlm(lambda **kw: release.wait(30) and None)
+    h = make(make_llm=lambda: llm)
+    mark = "TAILMARK"
+    tail = conversation(USER.replace("hermes", mark))
+    fresh = [
+        {"role": "user", "content": USER.replace("hermes", "freshtopic")},
+        {"role": "assistant", "content": "Noted, a completely different subject."},
+    ]
+    try:
+        h.manager.on_session_end(
+            conversation()
+        )  # keeps the extract thread inside the LLM call
+        wait_for(lambda: llm.calls, "the extract thread to be busy")
+        h.manager.on_pre_compress(tail)  # parent s1: queued, not yet captured
+        h.provider.on_session_switch("s2", parent_session_id="s1", reset=False)
+        h.manager.on_session_end(
+            [*tail, *fresh]
+        )  # child s2: preserved tail plus new messages
+        release.set()
+        wait_for(lambda: len(jobs(h)) == 3, "the three windows")
+        bodies = [j.read_text() for j in jobs(h)]
+        assert (
+            sum(mark in b for b in bodies) == 1
+        )  # the tail went out once, under the parent
+        assert sum("freshtopic" in b for b in bodies) == 1
+    finally:
+        release.set()
+
+
 def test_api_content_and_fenced_secrets_reach_neither_the_spool_nor_the_llm(make):
     msgs = conversation(USER + f" key {ANT} " + FENCE)
     msgs[0]["api_content"] = f"{FENCE} {ANT} API-ONLY-TEXT"
