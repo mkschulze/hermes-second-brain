@@ -245,7 +245,7 @@ def test_pre_compress_returns_nothing_at_once_and_spools_the_window(make):
     t0 = time.monotonic()
     assert h.manager.on_pre_compress(msgs) == ""
     assert time.monotonic() - t0 < 0.5
-    assert len(jobs(h)) == 1
+    wait_for(lambda: len(jobs(h)) == 1, "the spooled window")
 
 
 def test_pre_compress_with_an_unwritable_spool_returns_empty_and_never_raises(make):
@@ -453,14 +453,78 @@ def test_the_capture_takes_the_newest_messages_within_the_cap(make):
 
 
 def test_tool_output_is_cut_before_it_counts_against_the_cap(make):
-    from typedb_brain.hermes_plugin import _TOOL_RAW, TypeDBBrainProvider
+    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW, TypeDBBrainProvider
 
     rows = [{"role": "user", "content": "what is the port of the brain database?"}]
     rows += [{"role": "tool", "content": "t" * 100_000}] * 10  # 1 MB of tool output
     rows.append({"role": "user", "content": "and the user of it?"})
     picked, _, skipped = TypeDBBrainProvider._newest(rows)
     assert skipped == 0 and len(picked) == 12  # the older user turn is not pushed out
-    assert all(len(r["content"]) == _TOOL_RAW for r in picked if r["role"] == "tool")
+    kept = _TOOL_RAW - _TOOL_MARGIN
+    assert all(len(r["content"]) == kept for r in picked if r["role"] == "tool")
+
+
+@pytest.mark.parametrize("secret", [ANT, "-----BEGIN PRIVATE KEY-----"])
+@pytest.mark.parametrize("offset", [0, 4096])
+def test_a_key_split_by_the_raw_tool_cut_never_reaches_the_spool(make, secret, offset):
+    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW
+
+    h = make(available=False)
+    at = (
+        _TOOL_RAW - offset - len(secret) // 2
+    )  # the key straddles the cut (and the margin's edge)
+    tool = "t" * at + secret + "t" * (2 * _TOOL_RAW)
+    msgs = [{"role": "tool", "content": tool}, *conversation()]
+    h.provider.on_session_end(msgs)
+    wait_for(lambda: len(jobs(h)) == 1, "the spooled window")
+    body = jobs(h)[0].read_text()
+    assert _TOOL_MARGIN >= 4096
+    assert not any(secret[i : i + 12] in body for i in range(len(secret) - 11))
+
+
+def test_the_hooks_return_at_once_and_a_capture_behind_a_busy_job_survives_shutdown(
+    make,
+):
+    release = threading.Event()
+    llm = RecordedLlm(lambda **kw: release.wait(30) and None)
+    h = make(make_llm=lambda: llm)
+    try:
+        h.manager.on_session_end(conversation())
+        wait_for(lambda: llm.calls, "the extract thread to be busy")
+        other = conversation(USER.replace("hermes", "other"))
+        t0 = time.monotonic()
+        h.manager.on_session_end(other)
+        assert h.manager.on_pre_compress(other * 20) == ""
+        assert time.monotonic() - t0 < 0.1
+        assert len(jobs(h)) == 1  # the capture waits behind the running job ...
+        h.provider.shutdown()  # ... and shutdown spools it
+        assert len(jobs(h)) > 1
+    finally:
+        release.set()
+
+
+def test_concurrent_captures_corrupt_nothing_and_raise_nothing(make, caplog):
+    caplog.set_level(logging.WARNING)
+    h = make(available=False, window_turns=2)
+    errors = []
+
+    def hammer(n):
+        try:
+            for i in range(30):
+                sid = f"s{n}-{i % 3}"
+                msgs = conversation(USER.replace("hermes", f"x{n}{i}"))
+                h.provider.sync_turn("q", "a", session_id=sid, messages=msgs)
+                h.provider.on_pre_compress(msgs)
+                h.provider.on_session_switch(f"c{n}-{i}", parent_session_id=sid)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    workers = [threading.Thread(target=hammer, args=(n,)) for n in range(4)]
+    [w.start() for w in workers]
+    [w.join(20) for w in workers]
+    h.provider._drain_captures()
+    assert not errors and "capture failed" not in caplog.text
+    assert "session switch failed" not in caplog.text and jobs(h)
 
 
 def test_a_huge_history_still_spools_its_newest_window(make):
@@ -469,7 +533,7 @@ def test_a_huge_history_still_spools_its_newest_window(make):
         {"role": "tool", "content": "z" * 400_000} for _ in range(5)
     ] + conversation()
     h.provider.on_session_end(msgs)
-    assert len(jobs(h)) == 1
+    wait_for(lambda: len(jobs(h)) == 1, "the newest window")
 
 
 def test_a_hook_never_raises_into_the_host(make):

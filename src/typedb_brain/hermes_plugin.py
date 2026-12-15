@@ -65,6 +65,7 @@ from .core.tools import (
 from .extraction.schema import EXTRACTION_VERSION
 from .extraction.spool import Job, MirrorOp, Spool, mirror_job_id
 from .extraction.window import (
+    TOOL_CAP,
     eligible_turns,
     job_id_for,
     split_windows,
@@ -99,10 +100,11 @@ _JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _XJOIN_S = 1.0  # ... and this long for the extraction thread, so a hung LLM call costs shutdown 1 s (D-21)
 # clean_window refuses more than 1 MiB: a capture takes the newest messages up to this many characters
 _CAPTURE_CAP = 512 * 1024
-# A tool message is cut to this before it counts against _CAPTURE_CAP and before the filter sees it; the 2 KB
-# kept by eligible_turns is cut after filtering, so the extra room is what keeps a key (even a PEM block)
-# that straddles the 2 KB point whole for the filter. Tool-heavy sessions no longer push user turns out (WR-06).
-_TOOL_RAW = 32 * 1024
+# A tool message longer than _TOOL_RAW is cut before it counts against _CAPTURE_CAP and before the filter
+# sees it, and the last _TOOL_MARGIN characters of what is left are dropped as well: the 2 KB eligible_turns
+# keeps is cut after filtering, so a key split by this raw cut lies far beyond what is ever stored (WR-06).
+_TOOL_RAW = TOOL_CAP * 16
+_TOOL_MARGIN = 4096  # longer than any key or PEM block pattern
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _DROPPED = "typedb_brain.dropped"
@@ -199,6 +201,15 @@ def _default_make_llm() -> _HostLlm:
     from agent.plugin_llm import PluginLlm
 
     return _HostLlm(PluginLlm(plugin_id="typedb_brain"))
+
+
+class _Capture:
+    """A copied conversation handed to the extraction thread to filter and spool (WR-07)."""
+
+    __slots__ = ("reason", "rows", "sid")
+
+    def __init__(self, rows: list[dict], sid: str, reason: str) -> None:
+        self.rows, self.sid, self.reason = rows, sid, reason
 
 
 class _Refuse(Exception):
@@ -307,12 +318,18 @@ class TypeDBBrainProvider(MemoryProvider):
         self._final_by = 0.0  # monotonic time at which the writer stops its final drain
         self._counts_lock = threading.Lock()  # dropped, refused and _noticed
         self._tail = ""
+        # guards _spooled, _periodic and _tail: the sync worker, the host's hook threads and the extract
+        # thread all reach them; held for dictionary work only, never around the filter or file writes
+        self._cap_lock = threading.Lock()
         self._spool_root = spool_root
         self._window_turns = window_turns
         self._window_chars = window_chars
         self._max_attempts = max_attempts
         self._spool = None
         self._xqueue: queue.Queue = queue.Queue(maxsize=xqueue_max)
+        self._cqueue: queue.Queue = queue.Queue(
+            maxsize=8
+        )  # copied conversations to filter and spool
         self._extractor = None
         self._worker = None
         self._llm = None
@@ -686,7 +703,8 @@ class TypeDBBrainProvider(MemoryProvider):
         if parent_session_id and not reset:
             self._inherit_coverage(parent_session_id, new_session_id)
         if reset:
-            self._tail = ""  # a new conversation: its first turn must not borrow the old one's end
+            with self._cap_lock:
+                self._tail = ""  # a new conversation: its first turn must not borrow the old one's end
         if reset or rewound:  # earlier injections are gone from this conversation
             self._injected.pop(new_session_id, None)
         if reset:
@@ -700,7 +718,9 @@ class TypeDBBrainProvider(MemoryProvider):
         try:
             p, c = self._session_key(parent), self._session_key(child)
             if self._spool is not None and p != c:
-                self._remember(c, self._spool.covered(p) | self._spooled.get(p, set()))
+                with self._cap_lock:
+                    spooled = set(self._spooled.get(p, ()))
+                self._remember(c, self._spool.covered(p) | spooled)
         except Exception as e:  # noqa: BLE001 - a hook never raises into the host
             log.warning("typedb_brain session switch failed code=%s", error_code(e))
 
@@ -745,7 +765,8 @@ class TypeDBBrainProvider(MemoryProvider):
         # the window is built from the bare texts, without the "user: " label: a label between two key
         # halves would hide a key split across turns from the matcher
         body = f"{u}\n\n{a}"
-        tail, self._tail = self._tail, body[-_TAIL_CHARS:]
+        with self._cap_lock:
+            tail, self._tail = self._tail, body[-_TAIL_CHARS:]
         try:
             _, cu, ca = self._filter.clean_window(
                 [tail, u, a]
@@ -1179,9 +1200,10 @@ class TypeDBBrainProvider(MemoryProvider):
         )
 
     def _remember(self, sid: str, keys) -> None:
-        if sid not in self._spooled and len(self._spooled) >= _MAX_SESSIONS:
-            del self._spooled[next(iter(self._spooled))]
-        self._spooled.setdefault(sid, set()).update(keys)
+        with self._cap_lock:
+            if sid not in self._spooled and len(self._spooled) >= _MAX_SESSIONS:
+                del self._spooled[next(iter(self._spooled))]
+            self._spooled.setdefault(sid, set()).update(keys)
 
     def _submit(self, job: Job) -> None:
         self._spool.write(job)
@@ -1191,23 +1213,30 @@ class TypeDBBrainProvider(MemoryProvider):
             pass
 
     @staticmethod
-    def _newest(messages) -> tuple[list[dict], str, int]:
-        """(copies of the newest messages within _CAPTURE_CAP, the end of the message before them, skipped).
-
-        Only role, content and the compressed-summary marker are copied: api_content and every other key stay
-        behind (T-05-32). clean_window refuses more than 1 MiB, so older messages are left out and counted.
-        """
-        rows = [
+    def _rows(messages) -> list[dict]:
+        """role, content and the summary marker of each message, copied; api_content and the rest stay behind (T-05-32)."""
+        return [
             {
                 "role": m.get("role"),
-                "content": c[:_TOOL_RAW]
-                if m.get("role") == "tool" and isinstance(c := m.get("content"), str)
+                "content": c[: _TOOL_RAW - _TOOL_MARGIN]
+                if m.get("role") == "tool"
+                and isinstance(c := m.get("content"), str)
+                and len(c) > _TOOL_RAW
                 else m.get("content"),
                 "_compressed_summary": m.get("_compressed_summary"),
             }
             for m in messages
             if isinstance(m, Mapping)
         ]
+
+    @staticmethod
+    def _newest(messages) -> tuple[list[dict], str, int]:
+        """(copies of the newest messages within _CAPTURE_CAP, the end of the message before them, skipped).
+
+        Only role, content and the compressed-summary marker are copied: api_content and every other key stay
+        behind (T-05-32). clean_window refuses more than 1 MiB, so older messages are left out and counted.
+        """
+        rows = TypeDBBrainProvider._rows(messages)
         picked, total, cut = [], 0, len(rows)
         for i in range(len(rows) - 1, -1, -1):
             c = rows[i]["content"]
@@ -1225,23 +1254,48 @@ class TypeDBBrainProvider(MemoryProvider):
         return picked, lead, len(rows) - len(picked)
 
     def _capture(self, messages, session_id: str, reason: str) -> None:
-        """Copy, filter and spool the uncovered part of a conversation as window jobs, then return (D-08, D-09).
+        """Hook side: copy the messages and hand them to the extraction thread, then return at once (WR-07).
 
-        A key split across two windows is caught because every capture filters the newest messages as one
-        list and only then subtracts what is covered; the one cut that remains (the cap) gets a lead.
+        The filter, the ledger read and the spool writes happen in _capture_now. A full queue runs it here,
+        so a capture is never lost. Never raises.
         """
         if not self._hooks_ready() or not self._extract_on:
             return
         try:
-            sid = self._session_key(session_id or self._session_id)
-            picked, lead, skipped = self._newest(messages or [])
+            job = _Capture(
+                self._rows(messages or []),
+                self._session_key(session_id or self._session_id),
+                reason,
+            )
+            try:
+                self._cqueue.put_nowait(job)
+            except queue.Full:
+                self._capture_now(job)
+        except Exception as e:  # noqa: BLE001 - a hook never raises into the host
+            log.warning(
+                "typedb_brain capture failed reason=%s code=%s", reason, error_code(e)
+            )
+
+    def _capture_now(self, job: _Capture) -> None:
+        """Filter and spool the uncovered part of a conversation as window jobs (D-08, D-09).
+
+        A key split across two windows is caught because every capture filters the newest messages as one
+        list and only then subtracts what is covered; the one cut that remains (the cap) gets a lead.
+        """
+        sid, reason = job.sid, job.reason
+        if not self._hooks_ready() or not self._extract_on:
+            return
+        try:
+            picked, lead, skipped = self._newest(job.rows)
             if skipped:
                 log.warning(
                     "typedb_brain capture left out messages=%d reason=%s",
                     skipped,
                     reason,
                 )
-            done = self._spool.covered(sid) | self._spooled.get(sid, set())
+            with self._cap_lock:
+                spooled = set(self._spooled.get(sid, ()))
+            done = self._spool.covered(sid) | spooled
             turns = [
                 t
                 for t in eligible_turns(picked, self._filter, lead=lead)
@@ -1273,13 +1327,16 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _count_turn(self, sid: str, chars: int, messages) -> None:
         """Periodic windows: after window_turns turns or window_chars characters since the last one."""
-        if sid not in self._periodic and len(self._periodic) >= _MAX_SESSIONS:
-            del self._periodic[next(iter(self._periodic))]
-        n = self._periodic.setdefault(sid, [0, 0])
-        n[0] += 1
-        n[1] += chars
-        if n[0] >= self._window_turns or n[1] >= self._window_chars:
-            self._periodic.pop(sid, None)
+        with self._cap_lock:
+            if sid not in self._periodic and len(self._periodic) >= _MAX_SESSIONS:
+                del self._periodic[next(iter(self._periodic))]
+            n = self._periodic.setdefault(sid, [0, 0])
+            n[0] += 1
+            n[1] += chars
+            due = n[0] >= self._window_turns or n[1] >= self._window_chars
+            if due:
+                self._periodic.pop(sid, None)
+        if due:
             self._capture(messages, sid, "periodic")
 
     def on_session_end(self, messages, **kwargs) -> None:
@@ -1342,6 +1399,7 @@ class TypeDBBrainProvider(MemoryProvider):
         while not (self._embedder is not None and self._embedder.ready):
             if self._stop.wait(0.25):
                 return False
+            self._drain_captures()  # a capture never waits for the model download
         return True
 
     def _enqueue_pending(self) -> None:
@@ -1361,8 +1419,9 @@ class TypeDBBrainProvider(MemoryProvider):
             self._enqueue_pending()  # jobs a former session left behind
             scanned = time.monotonic()
             while True:
+                self._drain_captures()
                 try:
-                    job_id = self._xqueue.get(timeout=0.5)
+                    job_id = self._xqueue.get(timeout=0.25)
                 except queue.Empty:
                     if self._stop.is_set():
                         return
@@ -1419,6 +1478,15 @@ class TypeDBBrainProvider(MemoryProvider):
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
             log.warning("typedb_brain extraction failed code=%s", error_code(e))
 
+    def _drain_captures(self) -> None:
+        """Spool the captures queued by the hooks; runs on the extract thread, and at shutdown (WR-07)."""
+        while True:
+            try:
+                item = self._cqueue.get_nowait()
+            except queue.Empty:
+                return
+            self._capture_now(item)
+
     def shutdown(self) -> None:
         # the writer makes one last attempt at what is queued, until this budget is spent (WR-01)
         self._final_by = time.monotonic() + _FINAL_DRAIN_S
@@ -1438,6 +1506,7 @@ class TypeDBBrainProvider(MemoryProvider):
             except queue.Full:
                 pass  # the loop ends on its own: _stop is set
             self._extractor.join(timeout=_XJOIN_S)
+            self._drain_captures()  # a capture queued behind a long job is still spooled before we go
         if self._writer is not None:
             self._writer.join(timeout=_JOIN_S)
         with self._backend_lock:
