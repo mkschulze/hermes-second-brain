@@ -15,6 +15,7 @@ from typedb_brain.core.identifiers import (
     NoteKind,
     Origin,
 )
+from typedb_brain.core.project import SCHEMA_EMBEDDING_ATTRIBUTES
 
 _PKG = Path(__file__).resolve().parents[2] / "src" / "typedb_brain"
 _LIFECYCLE = Path("adapters/typedb/lifecycle.py")
@@ -67,6 +68,8 @@ _ALLOWED_MUTATIONS = {
     "TOUCH_LAST_USED",
     "SET_SCHEMA_VERSION",
     "SET_BATCH_STATE",
+    "RETRACT_CONTENT",
+    "DROP_EMBEDDING",
 }
 _NETWORK_MODULES = {"urllib", "http", "socket", "ssl", "httpx", "requests", "aiohttp"}
 _BROAD = {"Exception", "BaseException", "TypeDBDriverException"}
@@ -156,6 +159,12 @@ def test_only_allowed_queries_mutate():
                     offenders.append(f"{rel}:{node.lineno}")
     assert offenders == []
     assert seen == len(_ALLOWED_MUTATIONS)
+
+
+def test_the_dropped_embedding_attribute_is_the_one_the_schema_defines():
+    queries_text = (_PKG / _QUERIES).read_text()
+    assert SCHEMA_EMBEDDING_ATTRIBUTES == {"embedding"}
+    assert "delete has $e of $n" in queries_text and "has embedding $e" in queries_text
 
 
 @pytest.mark.parametrize(

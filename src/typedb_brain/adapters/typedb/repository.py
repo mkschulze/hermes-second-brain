@@ -112,6 +112,9 @@ def _canon(text: CleanText) -> str:
     return canon
 
 
+RETRACTED_CONTENT = "[retracted]"
+
+
 def _note_stmt(
     cfg, note_id, kind, text, valid_from, origin, embedding, external_refs, ra
 ) -> tuple[str, dict]:
@@ -182,6 +185,32 @@ def _review_stmt(note_id, decision, decided_by, decided_at) -> dict:
     }
 
 
+def _retraction_row(note_id, retracted_by, retracted_at, reason) -> dict:
+    row = {
+        "i": parse_id(note_id),
+        "ra": retracted_at,
+        "by": parse_id(retracted_by),
+    }
+    if reason is not None:
+        row["re"] = str(reason)
+    return row
+
+
+def _retract_work(q: Query, row: dict, redact: bool) -> int:
+    """Record the retraction; when redact, also replace the content and drop the embedding (one transaction).
+
+    0 when the note is absent or already retracted. content_hash, mentions, links and derivations stay.
+    """
+    key = [{"i": row["i"]}]
+    if q(queries.EXCLUDED_RETRACTED, key) or not q(queries.NOTE_EXISTS, key):
+        return 0
+    q(queries.insert_retraction_record("re" in row), [row])
+    if redact:
+        q(queries.RETRACT_CONTENT, [{"i": row["i"], "p": RETRACTED_CONTENT}])
+        q(queries.DROP_EMBEDDING, key)
+    return 1
+
+
 class Repository:
     def __init__(
         self,
@@ -213,7 +242,7 @@ class Repository:
     ) -> bool:
         """Insert a note unless note_id exists; True when written.
 
-        Notes are immutable afterwards, except touch_last_used().
+        Notes are immutable afterwards, except retract() (content, embedding; STOR-07) and touch_last_used().
         """
         text = ensure_clean(content)
         ra = _utc(recorded_at if recorded_at is not None else self._clock())
@@ -358,6 +387,25 @@ class Repository:
         row = [{"i": parse_id(note_id), "t": _utc(at)}]
         return self._write(lambda q: q(queries.TOUCH_LAST_USED, row)) > 0
 
+    def retract(
+        self,
+        note_id: str,
+        *,
+        retracted_by: str,
+        reason: str | None = None,
+        redact: bool = True,
+        retracted_at: dtm.datetime | None = None,
+    ) -> bool:
+        """Retract a note in one transaction (STOR-07, D-19); False when absent or already retracted.
+
+        redact=True (users): content becomes RETRACTED_CONTENT and the embedding is removed.
+        redact=False (MEMORY.md removals, R-4): the record only; the note leaves recall through
+        is_recallable but keeps content and vector. content_hash, mentions, links and derivations stay.
+        """
+        text = None if reason is None else ensure_clean(reason)
+        row = _retraction_row(note_id, retracted_by, self._stamp(retracted_at), text)
+        return self._write(lambda q: _retract_work(q, row, redact)) > 0
+
     def mark_batch(
         self,
         batch_key: str,
@@ -452,8 +500,18 @@ class Repository:
         reviews = [
             _review_stmt(r.note_id, r.decision, r.decided_by, ra) for r in plan.reviews
         ]
-        if plan.retractions:
-            raise NotImplementedError("retractions arrive with the retraction task")
+        retractions = [
+            (
+                _retraction_row(
+                    r.note_id,
+                    r.retracted_by,
+                    ra,
+                    None if r.reason is None else ensure_clean(r.reason),
+                ),
+                r.redact,
+            )
+            for r in plan.retractions
+        ]
         batch = plan.batch
         if batch is not None:
             batch_key, batch_sid = parse_id(batch.batch_key), parse_id(batch.session_id)
@@ -485,6 +543,8 @@ class Repository:
                 written += q(query, [row])
             for row in reviews:
                 written += q(queries.INSERT_REVIEW, [row])
+            for row, redact in retractions:
+                written += _retract_work(q, row, redact)
             if batch is None:
                 return written
             if q(queries.BATCH_EXISTS, [{"b": batch_key}]):

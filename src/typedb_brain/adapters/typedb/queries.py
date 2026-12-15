@@ -151,12 +151,23 @@ def insert_retraction_record(with_reason: bool) -> str:
     )
 
 
-# The only query that changes a note attribute (SET_SCHEMA_VERSION and SET_BATCH_STATE update
-# brain_meta and extraction_batch).
+# The only queries that change a note attribute: last_used_at here, content and embedding on
+# retraction (STOR-07). SET_SCHEMA_VERSION and SET_BATCH_STATE update brain_meta and extraction_batch.
 TOUCH_LAST_USED = (
     "given $i: string, $t: datetime; "
     "match $n isa note, has note_id == $i; "
     "update $n has last_used_at == $t;"
+)
+RETRACT_CONTENT = (
+    "given $i: string, $p: string; "
+    "match $n isa note, has note_id == $i; "
+    "update $n has content == $p;"
+)
+# The attribute name is the one SCHEMA_EMBEDDING_ATTRIBUTES allows (pinned by test_structural).
+DROP_EMBEDDING = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i, has embedding $e; "
+    "delete has $e of $n;"
 )
 
 # --- extraction progress (migration 0003, R-1): one batch per job, state done only together with its notes ---

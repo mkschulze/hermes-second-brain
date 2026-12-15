@@ -11,13 +11,15 @@ from conftest import TEST_EMBEDDING, TEST_NAMING
 
 from typedb_brain.adapters.typedb import queries
 from typedb_brain.adapters.typedb.connection import open_project
-from typedb_brain.adapters.typedb.repository import Repository
+from typedb_brain.adapters.typedb.recall_read import RecallReader
+from typedb_brain.adapters.typedb.repository import RETRACTED_CONTENT, Repository
 from typedb_brain.core.extraction_model import (
     BatchMark,
     CommitPlan,
     PlannedDerivation,
     PlannedLink,
     PlannedNote,
+    PlannedRetraction,
     PlannedReview,
     PlannedSupersession,
 )
@@ -28,6 +30,7 @@ from typedb_brain.core.identifiers import (
     LinkKind,
     NoteKind,
     Origin,
+    SourceKind,
 )
 
 from .test_safe_wire import SpyDriver, strings
@@ -202,3 +205,112 @@ def test_mark_batch_records_pending_then_failed_and_never_downgrades_done(
         repo.mark_batch(
             "xb-2", "s1", state=ExtractionState.DONE, attempts=0, version="extract_v1"
         )
+
+
+def _seed(repo, secret_filter, note_id, vec, text="seed fact"):
+    assert repo.add_note(
+        note_id,
+        NoteKind.PROJECT_FACT,
+        clean(secret_filter, text),
+        valid_from=T,
+        origin=Origin.USER,
+        embedding=vec,
+    )
+
+
+def _hits(driver, project_slug, vec):
+    """(raw cosine stage ids, recall vector query ids) for one vector."""
+    project = open_project(driver, TEST_NAMING, project_slug, embedding=TEST_EMBEDDING)
+    with RecallReader(driver, project).snapshot() as snap:
+        raw = {i for i, _ in snap.vector_unfiltered(vec, FLOOR, 10)}
+        recall = {i for i, _ in snap.vector_candidates(vec, FLOOR, 10)}
+    return raw, recall
+
+
+def test_redacting_retraction_removes_content_and_vector_but_keeps_the_graph(
+    repo, db, driver, project_slug, secret_filter
+):
+    _seed(repo, secret_filter, "n1", V1)
+    _seed(repo, secret_filter, "n9", V3, "other")
+    repo.add_mention("n1", clean(secret_filter, "elster"))
+    repo.add_link(LinkKind.SUPPORTS, "n1", "n9", origin=Origin.USER)
+    repo.add_session("s1")
+    repo.add_derivation("n1", source_kind=SourceKind.SESSION, source_id="s1")
+    [kept] = db.read(NOTE_TEXT, [{"i": "n1"}])
+    before = counts(db)
+    assert repo.retract(
+        "n1", retracted_by="cli:cell", reason=clean(secret_filter, "wrong")
+    )
+    [row] = db.read(NOTE_TEXT, [{"i": "n1"}])
+    assert row["c"] == RETRACTED_CONTENT and row["h"] == kept["h"]
+    assert db.read(NOTE_EMBEDDING, [{"i": "n1"}]) == []
+    [r] = db.read(RETRACTIONS)
+    assert (r["i"], r["by"], r["re"]) == ("n1", "cli:cell", "wrong") and r["at"]
+    after = counts(db)
+    assert after.pop("retraction") - before.pop("retraction") == 1
+    assert after == before  # mentions, links, derivations, notes all stay
+    raw, recall = _hits(driver, project_slug, V1)
+    assert "n1" not in raw and "n1" not in recall
+    assert "n1" not in {r["i"] for r in db.read(RECALLABLE)}
+    assert "n9" in {r["i"] for r in db.read(RECALLABLE)}
+    assert not repo.retract("n1", retracted_by="cli:cell")
+    assert not repo.add_note(
+        "n1",
+        NoteKind.PROJECT_FACT,
+        clean(secret_filter, "resurrected"),
+        valid_from=T,
+        origin=Origin.USER,
+    )
+    assert db.read(NOTE_TEXT, [{"i": "n1"}])[0]["c"] == RETRACTED_CONTENT
+
+
+def _assert_soft(db, driver, project_slug, note_id, vec, text):
+    [row] = db.read(NOTE_TEXT, [{"i": note_id}])
+    assert row["c"] == text  # content unchanged
+    assert db.read(NOTE_EMBEDDING, [{"i": note_id}])  # vector kept
+    raw, recall = _hits(driver, project_slug, vec)
+    assert note_id in raw  # the raw cosine stage still finds it
+    assert note_id not in recall  # the recall query does not
+    assert note_id not in {r["i"] for r in db.read(RECALLABLE)}
+
+
+def test_soft_retraction_keeps_content_and_vector_but_leaves_recall(
+    repo, db, driver, project_slug, secret_filter
+):
+    _seed(repo, secret_filter, "n2", V2, "mirror fact")
+    assert "n2" in _hits(driver, project_slug, V2)[1]
+    assert repo.retract(
+        "n2",
+        retracted_by="mirror:s1",
+        reason=clean(secret_filter, "memory.md remove"),
+        redact=False,
+    )
+    [r] = db.read(RETRACTIONS)
+    assert (r["i"], r["by"], r["re"]) == ("n2", "mirror:s1", "memory.md remove")
+    _assert_soft(db, driver, project_slug, "n2", V2, "mirror fact")
+
+
+def test_a_commit_plan_with_a_soft_retraction_has_the_same_result(
+    repo, db, driver, project_slug, secret_filter
+):
+    _seed(repo, secret_filter, "n3", V3, "another mirror fact")
+    plan = CommitPlan(
+        origin=Origin.MEMORY_WRITE,
+        at=T,
+        retractions=(
+            PlannedRetraction(
+                "n3",
+                "mirror:s1",
+                clean(secret_filter, "memory.md remove"),
+                redact=False,
+            ),
+        ),
+    )
+    assert repo.commit(plan) is True
+    _assert_soft(db, driver, project_slug, "n3", V3, "another mirror fact")
+    assert repo.commit(plan) is False
+
+
+def test_retraction_of_an_absent_note_writes_nothing(repo, db):
+    assert not repo.retract("nope", retracted_by="cli:cell")
+    assert db.read(RETRACTIONS) == []
