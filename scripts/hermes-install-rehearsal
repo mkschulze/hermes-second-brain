@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Rehearse the release install route in a throwaway Hermes home (PLUG-01, D-01), then optionally
+# run the contract suite against newer Hermes versions (S-2).
+# usage: scripts/hermes-install-rehearsal [--advisory | --advisory-only]
+#   (none)          install the committed HEAD via file://, validate, load on the pinned Hermes,
+#                   load on Hermes v1.0.3 without reinstalling
+#   --advisory      the above, then `pytest -m hermes` against v1.0.3 and current main (never fails the script)
+#   --advisory-only only the advisory runs
+# Needs network (github.com for clones, pypi.org for Hermes' package manager). Never touches the real
+# home: HOME and HERMES_HOME point into a mktemp directory that is removed on exit.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+mode=rehearsal
+case "${1:-}" in
+  "") ;;
+  --advisory) mode=both ;;
+  --advisory-only) mode=advisory ;;
+  *) echo "usage: scripts/hermes-install-rehearsal [--advisory | --advisory-only]" >&2; exit 2 ;;
+esac
+
+V103_SHA=0d1146454c1f98757ec420f14ab480c29dc8367e   # Hermes v1.0.3 (be3ead9c... is the annotated tag object)
+
+say() { echo "rehearsal: $*"; }
+die() { echo "rehearsal: FAIL: $*" >&2; exit 1; }
+
+# 1. Scratch environment first, in every mode, before any git, uv or hermes command.
+#    uv keeps its real cache and interpreters (explicit, so PM stays fast and `uv venv --python 3.14` works).
+export UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)"
+SCRATCH=$(mktemp -d)
+cleanup() { chmod -R u+w "$SCRATCH" 2>/dev/null || true; rm -rf "$SCRATCH" || rm -rf "$SCRATCH"; }
+trap cleanup EXIT
+: >"$SCRATCH/gitconfig"
+export GIT_CONFIG_GLOBAL="$SCRATCH/gitconfig" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$SCRATCH/home" "$SCRATCH/hermes-home"
+export HOME="$SCRATCH/home" HERMES_HOME="$SCRATCH/hermes-home"
+say "scratch home $SCRATCH (removed on exit)"
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+# the pinned clone of Plan 04-01: this checkout's, else the main checkout's (git worktrees share one)
+if [ -x .hermes-ref/.venv/bin/hermes ]; then
+  REF="$PWD/.hermes-ref"
+else
+  REF="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.hermes-ref"
+fi
+
+# load_check PYTHON HERMES_SRC LABEL: load the installed provider with that Hermes' own loader
+load_check() {
+  local py=$1 src=$2 label=$3
+  "$py" -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from hermes_cli.env_loader import load_hermes_dotenv
+from plugins.memory import load_memory_provider
+load_hermes_dotenv()  # what hermes does at startup: the profile .env into the process
+p = load_memory_provider("typedb_brain")
+if p is None:
+    sys.exit("provider typedb_brain did not load")
+if p.is_available() is not True:
+    sys.exit("is_available() is not True: " + p.unavailable_reason())
+print("loaded " + type(p).__name__)
+' "$src" || die "$label: the installed typedb_brain did not load or is not available"
+  say "$label load check OK"
+}
+
+run_rehearsal() {
+  # 2. --ref installs committed code only
+  [ -z "$(git status --porcelain -- src/typedb_brain)" ] \
+    || die "uncommitted changes under src/typedb_brain: commit first (--ref installs committed code only)"
+  SHA=$(git rev-parse HEAD)
+  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "HEAD is not a 40-hex SHA: $SHA"
+  local repo="file://$REPO_ROOT"
+  local hermes="$REF/.venv/bin/hermes" py="$REF/.venv/bin/python"
+  [ -x "$hermes" ] || die "no pinned Hermes venv at $REF/.venv; run scripts/hermes-ref-up --venv"
+
+  # 3. the documented release command, as a user runs it
+  say "installing $repo#src/typedb_brain at $SHA"
+  local out rc=0
+  out=$("$hermes" plugins install "$repo#src/typedb_brain" --ref "$SHA" --enable --yes-deps 2>&1 </dev/null) || rc=$?
+  echo "$out"
+  [ "$rc" -eq 0 ] || die "hermes plugins install exited $rc"
+  if grep -q 'Could not prepare' <<<"$out"; then die "dependency failure: Could not prepare"; fi
+
+  # 4. installed and selected
+  [ -f "$HERMES_HOME/plugins/typedb_brain/plugin.yaml" ] || die "plugin.yaml missing under \$HERMES_HOME/plugins/typedb_brain"
+  local provider
+  provider=$("$py" -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from hermes_cli.config import cfg_get, load_config
+print(cfg_get(load_config(), "memory", "provider"))
+' "$REF") || die "could not read memory.provider"
+  [ "$provider" = typedb_brain ] || die "memory.provider is '$provider', expected typedb_brain"
+  say "installed; memory.provider is typedb_brain"
+
+  # 5. the scanner Hermes runs on installs, run locally on the installed tree
+  "$hermes" plugins validate "$HERMES_HOME/plugins/typedb_brain" </dev/null >"$SCRATCH/validate.txt" 2>&1 \
+    || { cat "$SCRATCH/validate.txt"; die "hermes plugins validate failed"; }
+  grep -q 'Validation passed' "$SCRATCH/validate.txt" || { cat "$SCRATCH/validate.txt"; die "validate did not report success"; }
+  say "plugins validate OK"
+
+  # 6. configuration a user would set; loopback placeholders only, nothing connects
+  "$hermes" config set memory.project rehearsal --force </dev/null >/dev/null
+  (umask 077; printf '%s\n' TYPEDB_BRAIN_ADDRESS=127.0.0.1:1 TYPEDB_BRAIN_USERNAME=rehearsal \
+    TYPEDB_BRAIN_PASSWORD=rehearsal-placeholder >>"$HERMES_HOME/.env")
+
+  # 7. load on the pinned Hermes
+  load_check "$py" "$REF" "v1.0.2"
+
+  # 8. upgrade: newer Hermes code, same HERMES_HOME, no install command. The venv gets the plugin's pins
+  #    from pyproject.toml in place of PM's re-application (scope: not `hermes update`; Phase 6, research A4).
+  scripts/hermes-ref-up --venv "$V103_SHA" .hermes-ref-v1.0.3
+  load_check "$PWD/.hermes-ref-v1.0.3/.venv/bin/python" "$PWD/.hermes-ref-v1.0.3" "v1.0.3 (no reinstall)"
+  say "OK $SHA"
+}
+
+# advisory NAME DIR: contract suite, unchanged, against another Hermes; never fails the script
+advisory() {
+  local name=$1 dir=$2 sha line rc=0 out
+  sha=$(git -C "$dir" rev-parse HEAD)
+  out=$(HERMES_REF="$PWD/$dir" uv run pytest -m hermes -q tests/hermes_contract 2>&1 </dev/null) || rc=$?
+  line=$(tail -n 1 <<<"$out")
+  if [ "$rc" -eq 0 ]; then echo "advisory: $name $sha PASS ($line)"; else echo "advisory: $name $sha FAIL ($line)"; fi
+}
+
+run_advisory() {
+  local repo_url main_sha
+  repo_url=$(uv run --quiet python -c "import tomllib; print(tomllib.load(open('versions.toml','rb'))['hermes']['repo'])")
+  main_sha=$(git ls-remote "$repo_url" refs/heads/main | cut -f1)
+  [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]] || die "could not resolve $repo_url refs/heads/main"
+  scripts/hermes-ref-up "$V103_SHA" .hermes-ref-v1.0.3
+  scripts/hermes-ref-up "$main_sha" .hermes-ref-main
+  advisory v1.0.3 .hermes-ref-v1.0.3
+  advisory main .hermes-ref-main
+}
+
+[ "$mode" = advisory ] || run_rehearsal
+[ "$mode" = rehearsal ] || run_advisory
+exit 0
