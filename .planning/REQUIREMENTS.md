@@ -51,7 +51,7 @@
 - [ ] **PLUG-02**: `sync_turn` filters secrets inline and stores the turn as an `episode` on a background writer; it never blocks the agent loop
 - [ ] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped service adds ~no latency, a hung or slow one at most one recall-deadline stall (~1.5 s) per breaker cool-off window, and recall resumes after recovery
 - [ ] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
-- [ ] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
+- [x] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
 - [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval)
 
 ### Extraction
@@ -145,7 +145,7 @@
 | PLUG-02 | Phase 4 | Pending |
 | PLUG-03 | Phase 4 | Pending |
 | PLUG-04 | Phase 4 | Pending |
-| PLUG-05 | Phase 4 | Pending |
+| PLUG-05 | Phase 4 | Complete |
 | PLUG-06 | Phase 5 | Pending |
 | EXTR-01 | Phase 5 | Pending |
 | EXTR-02 | Phase 5 | Pending |
