@@ -207,7 +207,9 @@ def test_a_turn_survives_more_than_the_poison_limit_of_outage_codes(make, code):
 
 def test_an_outage_failure_resets_the_poison_count(make):
     h = make(manager=False, retry_max_s=0.01)
-    outcomes = iter(["CNT9"] * 4 + ["CXN39"] + ["CNT9"] * 4)  # 8 deterministic, never 5 in a row
+    outcomes = iter(
+        ["CNT9"] * 4 + ["CXN39"] + ["CNT9"] * 4
+    )  # 8 deterministic, never 5 in a row
     real = h.fake.add_episode
 
     def flaky(*a, **kw):
@@ -317,7 +319,9 @@ def test_shutdown_with_typedb_down_is_bounded_logs_counts_and_leaks_nothing(
     h.factory.open_exc = None
     opens = h.factory.opens
     h.provider.sync_turn("late", "turn")
-    h.provider.prefetch("deploy the brain", session_id="s1")  # may start a warm-up: it must not open
+    h.provider.prefetch(
+        "deploy the brain", session_id="s1"
+    )  # may start a warm-up: it must not open
     join_warmup()
     assert h.factory.opens == opens and h.fake.episodes == []
 

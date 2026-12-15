@@ -54,9 +54,7 @@ class FakeBackend:
         self.episodes = []
         self.store_block: threading.Event | None = None
         self.store_exc: BaseException | None = None
-        self.store_fail_n = (
-            0  # fail this many add_episode calls with WriteFailed(store_fail_code), then work
-        )
+        self.store_fail_n = 0  # fail this many add_episode calls with WriteFailed(store_fail_code), then work
         self.store_fail_code = "CXN04"  # connection refused, as run_write reports it
         self.write_threads: list[str] = []
         self.write_types: list[type] = []
