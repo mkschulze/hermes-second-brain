@@ -6,6 +6,7 @@ categories (SAFE-04). Any change to EXTRACT_INSTRUCTIONS or EXTRACT_SCHEMA must 
 """
 
 import re
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -209,9 +210,11 @@ def _quote_supports(quote: str, clause: str, text: str) -> bool:
 def backed_by_user(text: str, user_turns: Sequence[str]) -> bool:
     """memory_remember's steering gate: the extraction gate's rule (SAFE-04) without a model-chosen quote.
 
-    True when some user turn holds a contiguous, word-bounded run of words that covers all but at most
-    MAX_UNSUPPORTED_TOKENS of the text's content words and has its polarity (_quote_supports). The run
-    starts at a content word and ends as soon as it covers enough and is long enough.
+    True when some user turn holds a contiguous, word-bounded run of words inside ONE clause that covers
+    all but at most MAX_UNSUPPORTED_TOKENS of the text's content words and has its polarity
+    (_quote_supports), and no clause of any recent user turn that shares two content words with the text
+    has the opposite polarity ("use tabs" then "never use tabs" backs neither). The run starts at a
+    content word and ends as soon as it covers enough and is long enough.
 
     shortcut: the run is at most 3x the text's length in words and only the first sufficient run per
     start word is judged; a paraphrase or a scattered match is a candidate, the safe side.
@@ -220,15 +223,27 @@ def backed_by_user(text: str, user_turns: Sequence[str]) -> bool:
     content = {w for w in note_words if w not in _STOPWORDS}
     if len(content) < 2:
         return False
+    for turn in user_turns:
+        for clause in _CLAUSE_END.split(turn):
+            if len(content & set(_words(clause))) >= 2 and (
+                _negated(clause) != _negated(text)
+            ):
+                return False
     need = len(content) if len(content) <= 2 else len(content) - MAX_UNSUPPORTED_TOKENS
     reach = 3 * len(note_words) + 6
     for turn in user_turns:
         spans = _spans(turn)
+        ends = [m.end() for m in _CLAUSE_END.finditer(turn)]
+        clause_of = [
+            bisect_right(ends, sp[1]) for sp in spans
+        ]  # equal: no clause mark between
         for i, (word, start, _) in enumerate(spans):
             if word not in content:
                 continue
             seen: set[str] = set()
             for j in range(i, min(len(spans), i + reach)):
+                if clause_of[j] != clause_of[i]:
+                    break
                 if spans[j][0] in content:
                     seen.add(spans[j][0])
                 if len(seen) < need or j - i + 1 < MIN_QUOTE_TOKENS:

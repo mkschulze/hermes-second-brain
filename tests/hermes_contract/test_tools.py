@@ -75,8 +75,25 @@ def commits(h):
     [
         (
             "We prefer ruff over black for formatting",
-            ["please use ruff instead of black, we prefer it for formatting"],
+            ["please use ruff over black for formatting, we prefer it"],
             True,
+        ),
+        # a supporting run lies within one clause (R-D): a comma ends it
+        (
+            "We prefer ruff over black for formatting",
+            ["please use ruff instead of black, we prefer it for formatting"],
+            False,
+        ),
+        # a later opposite turn withdraws the support, whichever turn came first
+        (
+            "Please use tabs for indentation",
+            ["use tabs for indentation", "never use tabs for indentation"],
+            False,
+        ),
+        (
+            "Please use tabs for indentation",
+            ["never use tabs for indentation", "use tabs for indentation"],
+            False,
         ),
         ("We prefer ruff over black for formatting", ["what's the weather"], False),
         (
