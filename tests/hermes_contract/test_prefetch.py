@@ -1,13 +1,10 @@
 """prefetch through Hermes' real MemoryManager, with a fake Backend and embedder (RECL-01, PLUG-03, D-04..D-10)."""
 
-import json
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from fake_embedder import FakeEmbedder
 from secret_corpus import ANT
 
 from typedb_brain.adapters.embedder import EmbedderNotReady
@@ -18,85 +15,16 @@ from typedb_brain.adapters.typedb.errors import (
     SchemaMismatch,
 )
 
-from .fakes import EMBEDDING, FakeBackend, backend_factory, join_warmup, make_note
+from .fakes import (
+    EMBEDDING,
+    N1,
+    N2,
+    SLUG,
+    UNSET,
+    join_warmup,
+)
 
 pytestmark = pytest.mark.hermes
-
-SLUG = "my_proj"
-ENV = {
-    "TYPEDB_BRAIN_ADDRESS": "127.0.0.1:1760",
-    "TYPEDB_BRAIN_USERNAME": "brain-user",
-    "TYPEDB_BRAIN_PASSWORD": "s3cret-test-pass",
-}
-N1, N2 = make_note("n1", "first note"), make_note("n2", "second note")
-_UNSET = object()
-
-
-@pytest.fixture
-def make(hermes_src, scratch_home, monkeypatch):
-    """build(...) -> a provider wired to fakes and registered with a real MemoryManager."""
-    cleanup = []
-
-    def build(
-        *,
-        notes=(N1, N2),
-        ctx="primary",
-        available=True,
-        notices=True,
-        initialize=True,
-        manager=True,
-        **kw,
-    ):
-        from agent.memory_manager import MemoryManager
-
-        from typedb_brain.hermes_plugin import TypeDBBrainProvider
-
-        (scratch_home / "config.yaml").write_text(
-            json.dumps({"memory": {"provider": "typedb_brain", "project": SLUG}})
-        )
-        for k, v in ENV.items():
-            monkeypatch.setenv(k, v)
-        h = SimpleNamespace(
-            fake=FakeBackend(notes),
-            available=available,
-            embedder_calls=[],
-            notices=[],
-            home=scratch_home,
-        )
-        h.factory = backend_factory(h.fake)
-
-        def make_embedder(config, model_dir):
-            h.embedder_calls.append((config, model_dir))
-            return FakeEmbedder(config, ready=h.available)
-
-        h.provider = TypeDBBrainProvider(
-            open_backend=h.factory, make_embedder=make_embedder, **kw
-        )
-        h.manager = MemoryManager() if manager else None
-        h.init_kwargs = {"platform": "cli", "hermes_home": str(scratch_home)}
-        if ctx is not _UNSET:
-            h.init_kwargs["agent_context"] = ctx
-        if notices:
-            h.init_kwargs["notice_callback"] = h.notices.append
-        if initialize:
-            if manager:
-                h.manager.add_provider(h.provider)
-                h.manager.initialize_all(session_id="s1", **h.init_kwargs)
-            else:
-                h.provider.initialize("s1", **h.init_kwargs)
-            join_warmup()
-        cleanup.append(h)
-        return h
-
-    yield build
-    for h in cleanup:
-        if h.fake.hang is not None:
-            h.fake.hang.set()
-    join_warmup()
-    deadline = time.monotonic() + 3
-    while any(t.name == "typedb-brain-recall" for t in threading.enumerate()):
-        assert time.monotonic() < deadline, "recall thread leaked"
-        time.sleep(0.01)
 
 
 def test_prefetch_returns_the_rendered_block_and_sets_status(make):
@@ -181,7 +109,7 @@ def test_primary_and_cron_start_one_warmup(make, ctx):
     assert len(h.embedder_calls) == 1
 
 
-@pytest.mark.parametrize("ctx", ["subagent", "flush", "weird", None, _UNSET])
+@pytest.mark.parametrize("ctx", ["subagent", "flush", "weird", None, UNSET])
 def test_other_contexts_start_no_warmup(make, ctx):
     h = make(ctx=ctx, manager=False)
     assert h.factory.opens == 0 and h.embedder_calls == []

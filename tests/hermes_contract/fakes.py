@@ -13,6 +13,15 @@ EMBEDDING = EmbeddingConfig(
 )
 
 
+SLUG = "my_proj"
+ENV = {
+    "TYPEDB_BRAIN_ADDRESS": "127.0.0.1:1760",
+    "TYPEDB_BRAIN_USERNAME": "brain-user",
+    "TYPEDB_BRAIN_PASSWORD": "s3cret-test-pass",
+}
+UNSET = object()
+
+
 def make_note(note_id: str, content: str = "a stored note", kind: str = "fact"):
     return RecalledNote(
         note_id=note_id,
@@ -23,6 +32,9 @@ def make_note(note_id: str, content: str = "a stored note", kind: str = "fact"):
         chars=len(content),
         status="current",
     )
+
+
+N1, N2 = make_note("n1", "first note"), make_note("n2", "second note")
 
 
 class FakeBackend:
@@ -41,6 +53,11 @@ class FakeBackend:
         self.episodes = []
         self.store_block: threading.Event | None = None
         self.store_exc: BaseException | None = None
+        self.store_fail_n = (
+            0  # fail this many add_episode calls with ReadFailed("CONN"), then work
+        )
+        self.write_threads: list[str] = []
+        self.write_types: list[type] = []
         self._lock = threading.Lock()
 
     def recall(self, embedder, request):
@@ -62,8 +79,13 @@ class FakeBackend:
     def add_episode(self, episode_id, session_id, transcript, *, recorded_at):
         if self.store_block is not None:
             self.store_block.wait()
+        if self.store_fail_n > 0:
+            self.store_fail_n -= 1
+            raise ReadFailed("CONN")
         if self.store_exc is not None:
             raise self.store_exc
+        self.write_threads.append(threading.current_thread().name)
+        self.write_types.append(type(transcript))
         self.episodes.append((episode_id, session_id, str(transcript), recorded_at))
         return True
 

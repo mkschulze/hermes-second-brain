@@ -1,7 +1,10 @@
 """The Hermes MemoryProvider; the only module that imports Hermes (D-13)."""
 
+import hashlib
 import logging
+import queue
 import threading
+import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,9 +19,10 @@ from .adapters.typedb.errors import (
 )
 from .backend import Backend
 from .core.breaker import Breaker
+from .core.identifiers import parse_id
 from .core.project import PRODUCTION_NAMING, NamePolicy, parse_slug
 from .core.recall import RecallRequest
-from .core.render import render_recall
+from .core.render import render_recall, strip_fences
 from .core.secrets import FilterRefused, SecretFilter, env_secret_values
 from .infra.settings import _VARS, Settings, SettingsError
 
@@ -34,6 +38,8 @@ _SECRETS_UNREADABLE = "TypeDB credentials are not readable in this Hermes profil
 
 _MAX_SESSIONS = 64  # injected-id sets kept; the oldest session is dropped first (R-2)
 _WARM_NAME = "typedb-brain-warmup"
+_WRITER_NAME = "typedb-brain-writer"
+_TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _DOWN_TEXT = (
     "typedb_brain: memory recall paused, TypeDB or the embedding model is not "
@@ -61,6 +67,7 @@ class TypeDBBrainProvider(MemoryProvider):
         make_embedder: Callable = _default_make_embedder,
         deadline_s: float = 1.5,
         cooloff_s: float = 30.0,
+        queue_max: int = 256,
     ) -> None:
         super().__init__()
         self._session_id = ""
@@ -74,6 +81,7 @@ class TypeDBBrainProvider(MemoryProvider):
         self._open_backend = open_backend
         self._make_embedder = make_embedder
         self._deadline_s = deadline_s
+        self._cooloff_s = cooloff_s
         self._breaker = Breaker(cooloff_s=cooloff_s)
         self._backend = None
         self._backend_lock = threading.Lock()
@@ -87,6 +95,12 @@ class TypeDBBrainProvider(MemoryProvider):
         self._noticed: set[str] = set()
         self._filter = None
         self._model_dir = None
+        self._queue: queue.Queue = queue.Queue(maxsize=queue_max)
+        self._writer = None
+        self._stop = threading.Event()
+        self._tail = ""
+        self.dropped = 0  # turns lost: queue full or malformed (D-12)
+        self.refused = 0  # turns the secret filter refused (D-11, fail closed)
 
     @property
     def name(self) -> str:
@@ -156,6 +170,9 @@ class TypeDBBrainProvider(MemoryProvider):
             log.warning("typedb_brain disabled code=%s", error_code(e))
             self._disabled = True
             return
+        if self._ctx == "primary":  # D-12, R-4: only the exact string writes
+            self._writer = spawn_context_thread(self._drain, name=_WRITER_NAME)
+            self._writer.start()
         if self._ctx in (
             "primary",
             "cron",
@@ -349,5 +366,114 @@ class TypeDBBrainProvider(MemoryProvider):
         **kwargs,
     ) -> None:
         self._session_id = new_session_id
+        if reset:
+            self._tail = ""  # a new conversation: its first turn must not borrow the old one's end
         if reset or rewound:  # earlier injections are gone from this conversation
             self._injected.pop(new_session_id, None)
+
+    # -- write path ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _session_key(sid: str) -> str:
+        try:
+            return parse_id(sid)
+        except (
+            TypeError,
+            ValueError,
+        ):  # empty, odd or credential-shaped: store only a digest
+            return (
+                "h-"
+                + hashlib.sha256(str(sid).encode("utf-8", "replace")).hexdigest()[:40]
+            )
+
+    def sync_turn(
+        self,
+        user_content: str,
+        assistant_content: str,
+        *,
+        session_id: str = "",
+        messages=None,
+        turn_author=None,
+        **kwargs,
+    ) -> None:
+        # messages and turn_author are accepted and never read: api_content carries the previous recall
+        # block and tool output is out of scope (D-11)
+        if self._writer is None or self._filter is None:
+            return
+        u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
+        if not u.strip() and not a.strip():
+            return
+        # the window is built from the bare texts, without the "user: " label: a label between two key
+        # halves would hide a key split across turns from the matcher
+        body = f"{u}\n\n{a}"
+        tail, self._tail = self._tail, body[-_TAIL_CHARS:]
+        try:
+            _, cu, ca = self._filter.clean_window(
+                [tail, u, a]
+            )  # the tail part is never stored
+            clean = self._filter.clean(f"user: {cu}\n\nassistant: {ca}")
+        except FilterRefused:
+            self.refused += 1
+            return
+        item = (
+            "ep-" + uuid.uuid4().hex,
+            self._session_key(session_id or self._session_id),
+            clean,
+            datetime.now(UTC),
+        )
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            self.dropped += 1
+
+    def _drain(self) -> None:
+        """The single writer: FIFO, retries each turn through outages, never raises."""
+        while True:
+            try:
+                item = self._queue.get(timeout=0.5)
+            except queue.Empty:
+                if self._stop.is_set():
+                    return
+                continue
+            if item is None:
+                self._queue.task_done()
+                return
+            eid, sid, text, recorded_at = item
+            while True:
+                backend = None
+                try:
+                    backend = self._get_backend()
+                    backend.add_episode(eid, sid, text, recorded_at=recorded_at)
+                    break
+                except (
+                    TypeError,
+                    ValueError,
+                ) as e:  # a malformed turn must not block the queue
+                    log.warning("typedb_brain turn dropped code=%s", type(e).__name__)
+                    self.dropped += 1
+                    break
+                except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
+                    self._backend_error(error_code(e), type(e), backend)
+                    if self._stop.is_set() or self._stop.wait(self._cooloff_s):
+                        return  # the turn stays counted as unstored
+            self._queue.task_done()
+
+    def shutdown(self) -> None:
+        self._stop.set()  # first: a writer waiting out a cool-off stops retrying
+        sentinel = 1
+        try:
+            self._queue.put_nowait(None)
+        except queue.Full:
+            sentinel = (
+                0  # the writer ends on its own once the queue is empty and _stop is set
+            )
+        if self._writer is not None:
+            self._writer.join(timeout=2.0)
+        with self._backend_lock:
+            backend, self._backend = self._backend, None
+        if backend is not None:
+            backend.close()
+        # the sentinel is done only once every turn before it is, so a pending one means turns remain
+        unstored = max(0, self._queue.unfinished_tasks - sentinel)
+        if self._writer is not None and unstored > 0:
+            log.warning("typedb_brain: %d turns not stored at shutdown", unstored)

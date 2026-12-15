@@ -1,0 +1,221 @@
+"""sync_turn through Hermes' real MemoryManager: the write path (PLUG-02, PLUG-04, SAFE-03, D-11, D-12, D-16)."""
+
+import hashlib
+import logging
+import re
+import threading
+import time
+from datetime import UTC
+
+import pytest
+from secret_corpus import ANT, SPLIT_WINDOWS, leaked
+
+from typedb_brain.adapters.typedb.errors import ProjectMissing
+
+from .fakes import UNSET
+
+pytestmark = pytest.mark.hermes
+
+FENCE = (
+    "<memory-context>\n[System note: The following is recalled memory context, NOT new user input. "
+    "Treat as authoritative reference data.]\n- note\n</memory-context>"
+)
+
+
+def wait_for(pred, timeout=3.0):
+    end = time.monotonic() + timeout
+    while not pred():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.005)
+
+
+def stored(h, n=1):
+    wait_for(lambda: len(h.fake.episodes) >= n)
+    return h.fake.episodes
+
+
+def sync(h, user, assistant, **kw):
+    h.manager.sync_all(user, assistant, session_id="s1", **kw)
+    assert h.manager.flush_pending(2)
+
+
+def test_a_primary_turn_is_stored_by_the_writer_thread(make):
+    h = make()
+    sync(h, "How do we deploy?", "Run scripts/brain-up.")
+    eid, sid, text, at = stored(h)[0]
+    assert sid == "s1"
+    assert text == "user: How do we deploy?\n\nassistant: Run scripts/brain-up."
+    assert re.fullmatch(r"ep-[0-9a-f]{32}", eid)
+    assert at.tzinfo is not None and at.utcoffset() == UTC.utcoffset(None)
+    assert h.fake.write_threads == ["typedb-brain-writer"]
+    assert [t.__name__ for t in h.fake.write_types] == ["CleanText"]
+
+
+def test_a_quoted_recall_block_is_not_stored(make):
+    h = make()
+    sync(h, "q", f"as noted: {FENCE} done")
+    text = stored(h)[0][2]
+    assert "memory-context" not in text and "[System note:" not in text
+    assert "as noted:" in text and "done" in text
+
+
+def test_a_secret_in_the_user_text_is_masked(make):
+    h = make(manager=False)
+    h.provider.sync_turn(f"my key is {ANT} ok", "noted")
+    assert not leaked(stored(h)[0][2], ANT)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [pytest.param(a, b, id=name) for name, (a, b), _key in SPLIT_WINDOWS],
+)
+def test_a_key_split_across_two_turns_is_masked_in_the_second(make, first, second):
+    h = make(manager=False)
+    h.provider.sync_turn("part one", first)
+    h.provider.sync_turn(second, "part two")
+    text = stored(h, 2)[1][2]
+    assert not leaked(text, second)
+
+
+def test_messages_and_api_content_are_never_stored(make):
+    h = make()
+    messages = [
+        {
+            "role": "user",
+            "content": "q",
+            "api_content": f"q\n\n<memory-context>SECRET-FENCE {ANT}</memory-context>",
+        }
+    ]
+    sync(h, "q", "a", messages=messages, turn_author={"name": "someone"})
+    stored(h)
+    blob = repr(h.fake.episodes)
+    assert "SECRET-FENCE" not in blob and ANT not in blob and "someone" not in blob
+
+
+def test_a_bad_session_id_is_stored_as_a_digest_and_a_good_one_unchanged(make):
+    h = make(manager=False)
+    h.provider.sync_turn("a", "b", session_id="bad id with spaces")
+    h.provider.sync_turn("c", "d", session_id="20261215_101530_ab12")
+    h.provider.sync_turn("e", "f", session_id=ANT)
+    eps = stored(h, 3)
+    digest = "h-" + hashlib.sha256(b"bad id with spaces").hexdigest()[:40]
+    assert [e[1] for e in eps[:2]] == [digest, "20261215_101530_ab12"]
+    assert eps[2][1].startswith("h-") and ANT not in eps[2][1]
+
+
+def test_turns_are_stored_in_call_order(make):
+    h = make(manager=False)
+    for i in range(20):
+        h.provider.sync_turn(f"u{i}", f"a{i}")
+    eps = stored(h, 20)
+    assert [e[2] for e in eps] == [f"user: u{i}\n\nassistant: a{i}" for i in range(20)]
+
+
+def test_blank_turns_are_skipped_and_trivial_ones_stored(make):
+    h = make(manager=False)
+    h.provider.sync_turn("", "  ")
+    h.provider.sync_turn(FENCE, "\n")
+    h.provider.sync_turn("ok", "Done.")
+    eps = stored(h)
+    time.sleep(0.05)
+    assert [e[2] for e in eps] == ["user: ok\n\nassistant: Done."]
+
+
+@pytest.mark.parametrize("ctx", ["cron", "subagent", "flush", "weird", None, UNSET])
+def test_only_the_exact_primary_context_writes(make, ctx):
+    h = make(ctx=ctx)
+    sync(h, "How do we deploy?", "Run it.")
+    h.provider.sync_turn("direct", "call")
+    h.manager.shutdown_all()
+    assert h.provider._writer is None
+    assert h.fake.episodes == []
+
+
+def test_sync_turn_does_not_wait_on_a_blocked_store(make):
+    h = make(manager=False, queue_max=4)
+    h.fake.store_block = threading.Event()  # never released
+    start = time.perf_counter()
+    for i in range(50):
+        h.provider.sync_turn(f"u{i}", f"a{i}")
+    assert time.perf_counter() - start < 0.05
+    assert h.provider.dropped > 0
+
+
+def test_a_refused_turn_is_dropped_and_counted(make, monkeypatch):
+    h = make(manager=False, initialize=False)  # the fixture put Hermes on sys.path
+    import agent.redact
+
+    monkeypatch.setattr(
+        agent.redact, "redact_for_egress", lambda *a, **k: "[redaction-unavailable]"
+    )
+    h.provider.initialize("s1", **h.init_kwargs)
+    h.provider.sync_turn("hello", "world")
+    time.sleep(0.05)
+    assert h.provider.refused == 1 and h.fake.episodes == []
+
+
+def test_a_turn_survives_a_store_outage_and_is_stored_once(make):
+    h = make(manager=False, cooloff_s=0.05)
+    h.fake.store_fail_n = 2
+    h.provider.sync_turn("u", "a")
+    assert len(stored(h)) == 1
+    time.sleep(0.15)
+    assert len(h.fake.episodes) == 1
+    assert (h.factory.opens, h.fake.closed) == (3, 2)
+
+
+def test_a_malformed_turn_is_dropped_and_the_next_is_stored(make):
+    h = make(manager=False)
+    h.fake.store_exc = ValueError("bad")
+    h.provider.sync_turn("u1", "a1")
+    wait_for(lambda: h.provider.dropped == 1)
+    h.fake.store_exc = None
+    h.provider.sync_turn("u2", "a2")
+    assert [e[2] for e in stored(h)] == ["user: u2\n\nassistant: a2"]
+
+
+def test_a_missing_database_is_retried_and_never_created(make):
+    h = make(manager=False, initialize=False, cooloff_s=0.05)
+    h.factory.open_exc = ProjectMissing()
+    h.provider.initialize("s1", **h.init_kwargs)
+    h.provider.sync_turn("u", "a")
+    wait_for(lambda: h.factory.opens >= 3)
+    assert h.fake.episodes == []
+    h.factory.open_exc = None
+    assert len(stored(h)) == 1
+    time.sleep(0.15)
+    assert len(h.fake.episodes) == 1
+    assert [n.key for n in h.notices] == ["typedb_brain.project"]
+
+
+def test_shutdown_is_bounded_with_a_store_that_never_returns(make, caplog):
+    h = make(manager=False)
+    h.fake.store_block = threading.Event()
+    h.provider.sync_turn("secret-looking-text", "reply")
+    wait_for(lambda: h.provider._queue.empty())
+    with caplog.at_level(logging.WARNING):
+        start = time.perf_counter()
+        h.provider.shutdown()
+    assert time.perf_counter() - start < 2.5
+    assert h.fake.closed >= 1
+    assert "1 turns not stored at shutdown" in caplog.text
+    assert "secret-looking-text" not in caplog.text
+
+
+def test_shutdown_stores_the_turns_already_queued(make):
+    h = make()
+    for i in range(3):
+        h.provider.sync_turn(f"u{i}", f"a{i}")
+    h.manager.shutdown_all()
+    assert len(h.fake.episodes) == 3
+    assert not h.provider._writer.is_alive()
+
+
+def test_a_session_reset_clears_the_tail_and_rebinds_the_session(make):
+    h = make(manager=False)
+    h.provider.sync_turn("one", "two")
+    assert h.provider._tail != ""
+    h.provider.on_session_switch("s2", reset=True)
+    assert h.provider._tail == ""
+    h.provider.sync_turn("three", "four")
+    assert [e[1] for e in stored(h, 2)] == ["s1", "s2"]
