@@ -58,7 +58,7 @@ def test_the_download_goes_to_the_default_dir_or_the_override(
 @pytest.mark.parametrize("ctx", ["cron", "subagent", "flush", "weird", None, UNSET])
 def test_only_the_exact_primary_context_downloads(make, ctx):
     h = make(ctx=ctx, available=False, cooloff_s=0.05, fetch=fetching(), manager=False)
-    time.sleep(0.1)
+    h.advance(0.1)
     h.provider.prefetch(
         QUERY, session_id="s1"
     )  # a prefetch-triggered warm-up, cron only (R-4)
