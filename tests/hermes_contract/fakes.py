@@ -4,8 +4,10 @@ import threading
 import time
 from datetime import UTC, datetime
 
+from fake_graph import FakeGraph
+
 from typedb_brain.adapters.typedb.errors import ReadFailed, WriteFailed
-from typedb_brain.backend import RECALL_TIMEOUT_MS
+from typedb_brain.backend import EXTRACT_TIMEOUT_MS, RECALL_TIMEOUT_MS
 from typedb_brain.core.project import EmbeddingConfig
 from typedb_brain.core.recall import RecalledNote, RecallResult
 
@@ -35,12 +37,26 @@ def make_note(note_id: str, content: str = "a stored note", kind: str = "fact"):
     )
 
 
+# what the extraction worker and the writer call on a Backend (GraphPort, commit, mark_batch)
+GRAPH_CALLS = frozenset(
+    {
+        "covered_keys",
+        "existing_ids",
+        "origins",
+        "neighbours",
+        "batch_state",
+        "commit",
+        "mark_batch",
+    }
+)
+
 N1, N2 = make_note("n1", "first note"), make_note("n2", "second note")
 
 
 class FakeBackend:
     """Honours already_injected like the engine does. Knobs: hang (block until set), hang_s (sleep, then
-    ReadFailed("TIMEOUT"): a call the driver timed out, or a slow embedder), exc (raise at once)."""
+    ReadFailed("TIMEOUT"): a call the driver timed out, or a slow embedder), exc (raise at once).
+    The graph methods run on a FakeGraph (`graph`); `graph_calls` records (role, method, thread name)."""
 
     def __init__(self, notes=()) -> None:
         self.embedding = EMBEDDING
@@ -58,7 +74,13 @@ class FakeBackend:
         self.store_fail_code = "CXN04"  # connection refused, as run_write reports it
         self.write_threads: list[str] = []
         self.write_types: list[type] = []
+        self.graph = FakeGraph()
+        self.graph_calls: list[tuple[str, str, str]] = []
         self._lock = threading.Lock()
+
+    def graph_call(self, role: str, name: str, *args, **kwargs):
+        self.graph_calls.append((role, name, threading.current_thread().name))
+        return getattr(self.graph, name)(*args, **kwargs)
 
     def recall(self, embedder, request):
         with self._lock:
@@ -105,7 +127,9 @@ class FakeHandle:
 
     @property
     def role(self) -> str:
-        return "read" if self.timeout_ms == RECALL_TIMEOUT_MS else "write"
+        return {RECALL_TIMEOUT_MS: "read", EXTRACT_TIMEOUT_MS: "extract"}.get(
+            self.timeout_ms, "write"
+        )
 
     def _guard(self) -> None:
         if self.is_closed:
@@ -124,6 +148,16 @@ class FakeHandle:
         )
         self._guard()
         return out
+
+    def __getattr__(self, name):
+        if name not in GRAPH_CALLS:
+            raise AttributeError(name)
+
+        def call(*args, **kwargs):
+            self._guard()
+            return self.owner.graph_call(self.role, name, *args, **kwargs)
+
+        return call
 
     def close(self) -> None:
         self.is_closed = True

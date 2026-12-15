@@ -117,6 +117,15 @@ def test_a_key_split_across_two_messages_is_masked(name, parts, secret):
     assert parts[1] not in out
 
 
+@pytest.mark.parametrize(("name", "parts", "secret"), SPLIT_WINDOWS)
+def test_a_key_split_across_a_cut_is_masked_through_the_lead(name, parts, secret):
+    # the list was cut between the two halves: the lead supplies the first half, and is never stored
+    out = eligible_turns([{"role": "user", "content": parts[1]}], FILTER, lead=parts[0])
+    assert not leaked("\n".join(t.text for t in out), secret), name
+    assert len(out) == 1
+    assert parts[0] not in out[0].text and parts[1] not in out[0].text
+
+
 def test_a_refusing_egress_fails_closed():
     f = SecretFilter(
         exact_values=lambda: (), egress=lambda t: "[redaction-unavailable]"

@@ -2,7 +2,7 @@ name: typedb_brain
 version: 0.1.0
 description: "TypeDB-backed long-term memory for Hermes Agent"
 requires_hermes: ">=1.0.2"
-hooks: [sync_turn, prefetch]
+hooks: [sync_turn, prefetch, on_pre_compress, on_session_end, on_memory_write]
 # must equal pyproject.toml [project].dependencies (tests/unit/test_plugin_manifest.py)
 pip_dependencies:
   - "fastembed==0.9.1"

@@ -5,6 +5,8 @@ loads typedb_brain itself, from $HERMES_HOME/plugins. Protocol: one JSON event p
 (Hermes' own prints may interleave; readers keep only lines starting with {"event"), commands on stdin:
   {"say": text}   -> {"event": "turn", ...}
   {"quit": true}  -> {"event": "done"}
+Config "session_end": true ends the session with agent.shutdown_memory_provider(history), which runs
+on_session_end and then shutdown; without it the quit path only flushes and shuts the manager down.
 """
 
 import functools
@@ -106,7 +108,10 @@ def main(config_path: str) -> int:
         )
     if manager is not None:
         manager.flush_pending(5)
-        manager.shutdown_all()
+        if cfg.get("session_end"):
+            agent.shutdown_memory_provider(history)
+        else:
+            manager.shutdown_all()
     emit(event="done")
     return 0
 

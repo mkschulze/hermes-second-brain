@@ -104,8 +104,13 @@ def eligible_turns(
     secret_filter: SecretFilter,
     *,
     tool_cap: int = TOOL_CAP,
+    lead: str = "",
 ) -> list[Turn]:
-    """Raises FilterRefused when the filter cannot vouch for the window: nothing may be spooled then."""
+    """Raises FilterRefused when the filter cannot vouch for the window: nothing may be spooled then.
+
+    lead is the end of the message just before `messages` (a caller that cut the list): it is matched
+    together with the first message so a key split across the cut is masked, and never stored.
+    """
     rows: list[tuple[str, str]] = []
     for m in messages:
         if not isinstance(m, Mapping) or (role := m.get("role")) not in _ROLES:
@@ -124,8 +129,10 @@ def eligible_turns(
     if not rows:
         return []
     cleaned = secret_filter.clean_window(
-        [t for _, t in rows]
+        [lead, *(t for _, t in rows)] if lead else [t for _, t in rows]
     )  # one window: split keys are masked
+    if lead:
+        cleaned = cleaned[1:]
     seen: dict[tuple[str, str], int] = {}
     turns = []
     for i, ((role, _), text) in enumerate(zip(rows, cleaned, strict=True)):
