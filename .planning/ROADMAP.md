@@ -161,7 +161,25 @@ Plans:
   3. New `user_preference` and `architectural_rule` notes are not recalled until the user accepts them. Review works in chat through agent review tools and on the CLI through `brain review`, on the same backend, and each decision records who made it and when. `project_fact` and `learned_workflow` notes are recalled at once.
   4. The agent can call `memory_recall`, `memory_link` and `memory_remember`. A note created with `memory_remember` is live without review. Writes to Hermes' built-in MEMORY.md appear in the graph, and removals there become retractions.
   5. User can list, show, edit (as a supersession) and retract notes via the CLI, and `brain status` shows the pending count. A retracted note has its content and vector redacted, keeps its node, links and history, and leaves recall.
-**Plans**: TBD
+**Plans**: 9 plans
+
+Plans:
+**Wave 1**
+- [ ] 05-01-PLAN.md — Host-LLM spike (tracer): auxiliary task typedb_brain_extraction registered via the collector, PluginLlm adapter, complete_structured through the real loader and call_llm to the fixture LLM (checkpoint:decision only if it fails); idempotent initialize
+- [ ] 05-02-PLAN.md — Graph write layer: migration 0003 (extraction_batch, coverage keys, evidence_role), one-transaction CommitPlan commit with batch marker, mark_batch, retract (redacting and soft), canon_concept assertion (AR-04), lossless export/restore
+- [ ] 05-03-PLAN.md — Extraction input core: eligible turns (no api_content, summary/continuation rows, fences; tool rows untrusted; secret filter), keys and job ids, 0600 JSONL spool with ledger, versioned prompt + JSON schema + own validator with the SAFE-04 category gate
+- [ ] 05-04-PLAN.md — Reconcile core and mini-eval: deterministic ids, T_dup/T_rel bands with number/date/negation guard, index-only reconcile prompt, supersede gates; judged DE+EN synthetic pairs with recorded responses; thresholds calibrated with the local embedder
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 05-05-PLAN.md — Read side and Backend facade: GraphPort reads (coverage, ids, origins, dedup neighbours, batch state), list/show/status/pending reads, write pass-throughs, "unverified" workflow status, pending-nudge render line
+- [ ] 05-06-PLAN.md — Extraction pipeline and worker: window -> CommitPlan (dedup, one reconcile call, gated supersessions), MEMORY.md mirror mapping, attempts/pending/failed lifecycle through the single writer
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 05-07-PLAN.md — Plugin wiring: on_session_end, on_pre_compress, periodic sync_turn windows, on_memory_write mirror, extraction thread, labelled writer items, memory.extraction switch; contract tier and E2E (real AIAgent, fixture LLM)
+- [ ] 05-08-PLAN.md — ReviewService and CLI: interactive `brain review`, `brain notes list/show/edit/retract`, `brain status`
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 05-09-PLAN.md — Agent tools with intent guards (memory_recall, memory_link, memory_remember, memory_review_list/accept/reject) and the once-per-session pending nudge
 **Research**: Needed (`--research-phase`). Topics: extraction prompt, reconcile thresholds and supersede precision (needs a judged mini-eval; this is the highest quality risk), and Hermes LLM access for extraction (`plugin-llm-access.md`; OAuth-only profiles may leave no key).
 
 ### Phase 6: Hardening & Release Gates
@@ -188,5 +206,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
-| 5. Extraction & Review | 0/TBD | Not started | - |
+| 5. Extraction & Review | 0/9 | Planned | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
