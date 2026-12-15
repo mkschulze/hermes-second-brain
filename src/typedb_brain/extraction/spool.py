@@ -168,14 +168,26 @@ class Spool:
         ):  # corrupt file: a cache miss
             return None
 
-    def pending(self) -> list[str]:
-        """Job ids, oldest first; foreign or temporary files are ignored."""
+    @staticmethod
+    def _project_of(path: Path) -> str | None:
+        """The project in a job file's header line; None when it cannot be read."""
+        try:
+            with path.open(encoding="utf-8") as f:
+                return str(json.loads(f.readline())["project"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def pending(self, project: str | None = None) -> list[str]:
+        """Job ids, oldest first; temporary files are ignored. With `project`, other projects' jobs and
+        unreadable ones are left out (and left on disk: they are never deleted here)."""
         jobs = self._root / "jobs"
         if not jobs.is_dir():
             return []
         found = []
         for p in jobs.iterdir():
             if p.suffix == ".jsonl" and _JOB_ID.fullmatch(p.stem):
+                if project is not None and self._project_of(p) != project:
+                    continue
                 try:
                     found.append((p.stat().st_mtime_ns, p.stem))
                 except FileNotFoundError:  # taken by done() meanwhile
@@ -203,6 +215,9 @@ class Spool:
             )
         (self._root / "jobs" / f"{_check_id(job.job_id)}.jsonl").unlink(missing_ok=True)
 
-    def discard(self, job_id: str) -> None:
-        """Drop a job file without recording coverage."""
-        (self._root / "jobs" / f"{_check_id(job_id)}.jsonl").unlink(missing_ok=True)
+    def quarantine(self, job_id: str) -> None:
+        """Move a job that can no longer succeed to failed/: kept for inspection, never retried, never deleted."""
+        name = f"{_check_id(job_id)}.jsonl"
+        src = self._root / "jobs" / name
+        if src.exists():
+            os.replace(src, self._dir("failed") / name)

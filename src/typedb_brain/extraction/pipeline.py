@@ -229,8 +229,8 @@ def run_job(
         return empty
     try:
         vectors = embedder.embed_documents([text for _, text, _ in fresh])
-    except Exception:  # noqa: BLE001 - model not loaded or failed: retry on a later session
-        return Retry("embedder")
+    except Exception:  # noqa: BLE001 - the model raised: the extraction call is spent, so this counts as an attempt
+        return Retry("embed_failed")
 
     cands: list[_Cand] = []
     seen: set[str] = set()

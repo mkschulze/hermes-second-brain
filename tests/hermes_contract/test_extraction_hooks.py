@@ -135,6 +135,81 @@ def test_a_session_switch_by_compression_does_not_extract_covered_messages_again
     h.provider.on_session_switch("s3", parent_session_id="s2", reset=True)
 
 
+def _stray_job(spool, project, *, texts):
+    """A window job written straight into the spool, as a former session or another project left it."""
+    from datetime import UTC, datetime
+
+    from typedb_brain.core.secrets import SecretFilter
+    from typedb_brain.extraction.spool import Job
+    from typedb_brain.extraction.window import eligible_turns, job_id_for
+
+    turns = tuple(
+        eligible_turns(
+            [{"role": "user", "content": t} for t in texts],
+            SecretFilter(exact_values=lambda: ()),
+        )
+    )
+    keys = [t.key for t in turns]
+    job = Job(
+        job_id_for(project, "extract_v1", keys),
+        "window",
+        project,
+        "s0",
+        "extract_v1",
+        datetime.now(UTC),
+        turns,
+    )
+    spool.write(job)
+    return job
+
+
+def test_foreign_and_unreadable_jobs_never_crowd_out_this_projects_catch_up(
+    make, tmp_path
+):
+    root = tmp_path / "spool"
+    (root / "jobs").mkdir(parents=True)
+    llm = RecordedLlm([GOOD])
+    h = make(
+        initialize=False,
+        manager=False,
+        make_llm=lambda: llm,
+        spool_root=root,
+        xqueue_max=2,
+    )
+    from typedb_brain.extraction.spool import Spool
+
+    spool = Spool(root)
+
+    def put(project, text):
+        return _stray_job(spool, project, texts=[text])
+
+    foreign = [put("elsewhere", f"foreign {i} " + USER) for i in range(5)]
+    corrupt = root / "jobs" / ("xb-" + "d" * 40 + ".jsonl")
+    corrupt.write_text("not json\n")
+    mine = put("my_proj", USER)
+    h.provider.initialize("s1", **h.init_kwargs)
+    wait_for(lambda: llm.calls, "this project's job despite xqueue_max=2")
+    wait_for(
+        lambda: not (root / "jobs" / f"{mine.job_id}.jsonl").exists(), "its spool file"
+    )
+    assert corrupt.exists()
+    assert all((root / "jobs" / f"{j.job_id}.jsonl").exists() for j in foreign)
+
+
+def test_a_job_that_missed_the_start_scan_is_found_by_the_idle_rescan(
+    make, monkeypatch
+):
+    monkeypatch.setattr("typedb_brain.hermes_plugin._RESCAN_S", 0.2)
+    h, llm = llm_provider(make)
+    time.sleep(0.3)
+    assert not llm.calls
+    _stray_job(
+        h.provider._spool, h.provider._slug, texts=[USER]
+    )  # dropped on a full queue, say
+    wait_for(lambda: llm.calls, "the rescan to find it")
+    wait_for(lambda: h.fake.graph.notes, "its note")
+
+
 def test_api_content_and_fenced_secrets_reach_neither_the_spool_nor_the_llm(make):
     msgs = conversation(USER + f" key {ANT} " + FENCE)
     msgs[0]["api_content"] = f"{FENCE} {ANT} API-ONLY-TEXT"

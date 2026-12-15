@@ -94,6 +94,7 @@ _MAX_POISON_ATTEMPTS = (
 _FINAL_DRAIN_S = (
     1.5  # shutdown: one last best-effort attempt at queued turns, within this budget
 )
+_RESCAN_S = 30.0  # the extraction thread looks for spooled jobs it has not handled this often when idle
 _JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _XJOIN_S = 1.0  # ... and this long for the extraction thread, so a hung LLM call costs shutdown 1 s (D-21)
 # clean_window refuses more than 1 MiB: a capture takes the newest messages up to this many characters
@@ -1333,22 +1334,32 @@ class TypeDBBrainProvider(MemoryProvider):
                 return False
         return True
 
+    def _enqueue_pending(self) -> None:
+        """Queue this project's spooled jobs this instance has not handled; other projects' and unreadable
+        files are skipped and stay on disk, so they never use up the queue (WR-02)."""
+        done = self._worker.attempted if self._worker is not None else (lambda _: False)
+        try:
+            for job_id in self._spool.pending(self._slug):
+                if not done(job_id):
+                    self._xqueue.put_nowait(job_id)
+        except (OSError, queue.Full):
+            pass
+
     def _extract_loop(self) -> None:
         """Runs spooled jobs one at a time: LLM and embedding here, every graph write on the writer (D-12)."""
         try:
-            try:
-                for (
-                    job_id
-                ) in self._spool.pending():  # jobs a former session left behind
-                    self._xqueue.put_nowait(job_id)
-            except (OSError, queue.Full):
-                pass
+            self._enqueue_pending()  # jobs a former session left behind
+            scanned = time.monotonic()
             while True:
                 try:
                     job_id = self._xqueue.get(timeout=0.5)
                 except queue.Empty:
                     if self._stop.is_set():
                         return
+                    if time.monotonic() - scanned >= _RESCAN_S:
+                        # a job dropped on a full queue, or left by a graph outage, is found again (WR-02)
+                        self._enqueue_pending()
+                        scanned = time.monotonic()
                     continue
                 if job_id is None or self._stop.is_set() or not self._wait_embedder():
                     return

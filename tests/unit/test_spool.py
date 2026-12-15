@@ -1,4 +1,4 @@
-"""Spool lifecycle: pending order, done with ledger, discard, covered, corrupt files (D-09, R-1)."""
+"""Spool lifecycle: pending order, done with ledger, quarantine, covered, corrupt files (D-09, R-1)."""
 
 import hashlib
 import os
@@ -74,15 +74,32 @@ def test_a_hostile_session_id_stays_inside_the_ledger_directory(tmp_path):
     assert spool.covered("../../etc/passwd") == {t.key for t in job.turns}
 
 
-def test_discard_deletes_the_job_only(tmp_path):
+def test_quarantine_moves_the_job_aside_and_keeps_it(tmp_path):
     spool = Spool(tmp_path)
     job = _job()
     spool.write(job)
-    spool.discard(job.job_id)
-    spool.discard(job.job_id)
-    assert spool.pending() == []
-    assert spool.load(job.job_id) is None
-    assert spool.covered("s1") == frozenset()
+    spool.quarantine(job.job_id)
+    spool.quarantine(job.job_id)  # twice is fine
+    assert spool.pending() == [] and spool.load(job.job_id) is None
+    assert (tmp_path / "failed" / f"{job.job_id}.jsonl").read_text()
+    assert spool.covered("s1") == frozenset()  # no coverage was recorded
+
+
+def test_pending_for_a_project_skips_foreign_and_unreadable_files_but_keeps_them(
+    tmp_path,
+):
+    spool = Spool(tmp_path)
+    mine, other = _job(), _job(texts=("three", "four"))
+    other = Job(
+        other.job_id, "window", "elsewhere", "s9", "extract_v1", T0, other.turns
+    )
+    spool.write(mine)
+    spool.write(other)
+    junk = tmp_path / "jobs" / ("xb-" + "c" * 40 + ".jsonl")
+    junk.write_text("not json\n")
+    assert spool.pending("p") == [mine.job_id]
+    assert sorted(spool.pending()) == sorted([mine.job_id, other.job_id, junk.stem])
+    assert junk.exists() and (tmp_path / "jobs" / f"{other.job_id}.jsonl").exists()
 
 
 def test_corrupt_or_missing_files_load_as_none(tmp_path):

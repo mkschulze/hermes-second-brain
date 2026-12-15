@@ -123,7 +123,7 @@ def test_a_done_batch_is_skipped_without_an_llm_call(env):
     assert llm.calls == [] and spool.pending() == [] and q.labels == []
 
 
-def test_a_failed_batch_is_discarded(env):
+def test_a_failed_batch_is_moved_aside_not_deleted(env, tmp_path):
     spool, graph, worker, q = env
     job = window_job(spool)
     graph.mark_batch(
@@ -131,6 +131,7 @@ def test_a_failed_batch_is_discarded(env):
     )
     assert run(worker, job.job_id, graph, RecordedLlm(), q) == "skipped"
     assert spool.pending() == []
+    assert (tmp_path / "failed" / f"{job.job_id}.jsonl").exists()
 
 
 def test_a_missing_or_corrupt_file_is_missing(env, tmp_path):
@@ -154,7 +155,7 @@ def test_a_retry_records_pending_and_one_attempt_per_instance(env):
     assert len(llm.calls) == 1  # no second attempt in this instance
 
 
-def test_the_fifth_failure_marks_failed_and_discards_the_file(env, tmp_path):
+def test_the_fifth_failure_marks_failed_and_keeps_the_file(env, tmp_path):
     spool, graph, worker, q = env
     job = window_job(spool)
     graph.mark_batch(
@@ -168,6 +169,72 @@ def test_the_fifth_failure_marks_failed_and_discards_the_file(env, tmp_path):
     state = graph.batch_state(job.job_id)
     assert (state.state, state.attempts) == (ExtractionState.FAILED, 5)
     assert spool.pending() == []
+    assert (tmp_path / "failed" / f"{job.job_id}.jsonl").exists()  # kept for inspection
+
+
+class FailingCommit(FakeGraph):
+    """A graph whose commit raises, like a poison or malformed plan on the writer."""
+
+    def commit(self, plan):
+        raise ValueError("poison")
+
+
+def test_a_commit_that_always_fails_records_an_attempt_and_reaches_failed(
+    tmp_path,
+):
+    spool, graph = Spool(tmp_path), FailingCommit()
+    job = window_job(spool)
+    for session, expected in ((1, "pending"), (2, "pending")):
+        w = ExtractionWorker(
+            project=PROJECT,
+            spool=spool,
+            secret_filter=FILTER,
+            cfg=ReconcileConfig(),
+            max_attempts=2,
+            clock=lambda: AT,
+        )  # a new instance is a new session
+        llm = RecordedLlm([GOOD])
+        with pytest.raises(ValueError):
+            run(w, job.job_id, graph, llm, Queue(graph))
+        state = graph.batch_state(job.job_id)
+        assert (state.state.value, state.attempts) == (expected, session)
+        assert len(llm.calls) == 1 and spool.pending() == [job.job_id]
+    # the third session spends no LLM call: the recorded attempts ran out
+    llm = RecordedLlm([GOOD])
+    w = ExtractionWorker(
+        project=PROJECT,
+        spool=spool,
+        secret_filter=FILTER,
+        cfg=ReconcileConfig(),
+        max_attempts=2,
+        clock=lambda: AT,
+    )
+    assert run(w, job.job_id, graph, llm, Queue(graph)) == "failed"
+    assert (
+        llm.calls == []
+        and graph.batch_state(job.job_id).state == ExtractionState.FAILED
+    )
+    assert (
+        spool.pending() == [] and (tmp_path / "failed" / f"{job.job_id}.jsonl").exists()
+    )
+
+
+def test_an_embedder_that_raises_counts_as_an_attempt(env):
+    spool, graph, worker, q = env
+    job = window_job(spool)
+
+    class Raising:
+        ready = True
+        model_id = "x"
+
+        def embed_documents(self, texts):
+            raise RuntimeError("onnx")
+
+    assert (
+        run(worker, job.job_id, graph, RecordedLlm([GOOD]), q, Raising()) == "deferred"
+    )
+    state = graph.batch_state(job.job_id)
+    assert (state.state, state.attempts) == (ExtractionState.PENDING, 1)
 
 
 def test_an_unready_embedder_defers_without_counting_an_attempt(env):
