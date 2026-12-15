@@ -8,3 +8,9 @@ version = "3.16.0-rc1"
 [driver]
 distribution = "typedb-driver"
 version = "3.16.0rc0"
+
+# pinned Hermes checkout for the contract and E2E tiers (scripts/hermes-ref-up); tag is for humans, --ref needs the SHA
+[hermes]
+tag = "v1.0.2"
+commit = "750c82d8c6ea29fe0d431cd71d4baef86692eb64"
+repo = "https://github.com/NousResearch/hermes-agent.git"
