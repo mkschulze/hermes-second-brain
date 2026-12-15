@@ -86,10 +86,15 @@ def test_run_eval_on_the_sample(driver, spy, tmp_path):
     assert r["metrics"]["overall"]["hit@5"]["n"] == sum(
         q.category != "negative" for q in ds.queries
     )
-    assert len(spy.seen) == len(ds.queries)
+    n = len(ds.queries)
     name = spy.seen[0]
-    assert set(spy.seen) == {name}
-    assert name.startswith("test_") and not driver.databases.contains(name)
+    assert spy.seen[:n] == [name] * n  # the dev queries all hit the eval database
+    assert (
+        len(spy.seen) == 2 * n + 3
+    )  # then the canary: one control on A, n + 2 probes on B
+    assert spy.seen[n + 1 :] == [name] * (n + 2) and spy.seen[n] != name
+    for db in set(spy.seen):
+        assert db.startswith("test_") and not driver.databases.contains(db)
 
 
 def test_database_is_deleted_when_a_query_raises(driver, spy, tmp_path):
@@ -184,6 +189,18 @@ def test_cli_exits_1_with_the_fetch_command_when_the_model_is_missing(
     assert not list(model_dir.rglob("*.onnx*"))  # nothing was downloaded
 
 
+@pytest.mark.parametrize("forced", [{"leaks": 1}, {"control_ok": False}])
+def test_run_eval_raises_on_a_canary_failure(driver, monkeypatch, tmp_path, forced):
+    real = runner.run_canary
+
+    def tampered(*args, **kwargs):
+        return dataclasses.replace(real(*args, **kwargs), **forced)
+
+    monkeypatch.setattr(runner, "run_canary", tampered)
+    with pytest.raises(RuntimeError, match="canary failed"):
+        _run(driver, tmp_path)
+
+
 def test_result_schema_is_pinned(sample_run):
     r = sample_run
     assert set(r) == runner.RESULT_KEYS
@@ -216,6 +233,8 @@ def test_result_schema_is_pinned(sample_run):
     }
     assert r["set"] == "dev"
     assert r["clock"] == "2026-12-01T00:00:00Z"
-    assert r["canary"] is None
+    assert set(r["canary"]) == {"leaks", "queries", "control_ok", "marker_id"}
+    assert r["canary"]["leaks"] == 0 and r["canary"]["control_ok"] is True
+    assert r["canary"]["queries"] == 2 + len(r["per_query"])
     assert r["schema_version"] >= 1
     json.dumps(r)  # the whole result is JSON
