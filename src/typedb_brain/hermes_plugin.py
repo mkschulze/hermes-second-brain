@@ -280,6 +280,9 @@ class TypeDBBrainProvider(MemoryProvider):
         self._warm_lock = threading.Lock()
         self._warm_thread = None
         self._status = None
+        # candidates waiting for review, for the once-per-session nudge: filled by the warm-up and extract
+        # threads, only read on the recall path (WR-05)
+        self._pending = 0
         self._injected: dict[str, set[str]] = {}
         self._noticed: set[str] = set()
         self._nudged: dict[
@@ -553,6 +556,7 @@ class TypeDBBrainProvider(MemoryProvider):
                     return
                 embedder.load()
             if embedder.ready:
+                self._refresh_pending(backend)  # before the first recall can ask for it
                 self._embedder = embedder
                 self._recovered()
             else:  # no model yet: one retry per cool-off window, never a thread per prompt (WR-05)
@@ -563,6 +567,13 @@ class TypeDBBrainProvider(MemoryProvider):
                 error_code(e), type(e), "read", backend, drop=isinstance(e, BrainError)
             )
             self._count_failure(type(e))
+
+    def _refresh_pending(self, backend) -> None:
+        """Never raises and never touches the breaker: a missing nudge is not a failure (D-20)."""
+        try:
+            self._pending = backend.pending_count()
+        except Exception as e:  # noqa: BLE001
+            log.warning("typedb_brain nudge skipped code=%s", error_code(e))
 
     # -- recall --------------------------------------------------------------------------------
 
@@ -611,13 +622,6 @@ class TypeDBBrainProvider(MemoryProvider):
             try:
                 backend = self._get_backend("read")
                 box["result"] = backend.recall(self._embedder, request)
-                if (
-                    first and box["result"].notes
-                ):  # D-20: once per session, never a reason to fail
-                    try:
-                        box["pending"] = backend.pending_count()
-                    except Exception as e:  # noqa: BLE001
-                        log.warning("typedb_brain nudge skipped code=%s", error_code(e))
             except Exception as e:  # noqa: BLE001 - absorbed; an abandoned thread still drops its Backend
                 box["kind"] = type(e)
                 # a ValueError is the caller's input (Backend.recall re-raises it): the connection is fine
@@ -648,7 +652,7 @@ class TypeDBBrainProvider(MemoryProvider):
             return ""
         self._recovered()
         notes = box["result"].notes
-        pending = box.get("pending", 0)
+        pending = self._pending if first and notes else 0  # D-20: once per session
         text = render_recall(
             notes, nudge=pending_nudge(pending, self._slug) if pending > 0 else ""
         )
@@ -1397,6 +1401,7 @@ class TypeDBBrainProvider(MemoryProvider):
             )
             if out == "disabled":
                 self._extraction_off()
+            self._refresh_pending(backend)
         except (
             BrainError
         ) as e:  # a graph read failed: the job stays spooled for a later session

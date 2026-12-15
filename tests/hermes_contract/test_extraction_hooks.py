@@ -102,7 +102,7 @@ def test_the_commit_runs_on_the_writer_and_reads_on_the_extract_role(make):
     assert commits and {(r, t) for r, _, t in commits} == {
         ("write", "typedb-brain-writer")
     }
-    reads = [c for c in calls if c[1] != "commit"]
+    reads = [c for c in calls if c[1] not in ("commit", "pending_count")]
     assert {"batch_state", "covered_keys", "existing_ids"} <= {n for _, n, _ in reads}
     assert {(r, t) for r, _, t in reads} == {("extract", "typedb-brain-extract")}
 

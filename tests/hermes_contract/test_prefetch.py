@@ -375,12 +375,23 @@ def seed_pending(h, n=2):
 
 
 def pending_calls(h):
-    return [c for c in h.fake.graph_calls if c[1] == "pending_count"]
+    """pending_count reads that ran on the recall path: there must be none (WR-05)."""
+    return [
+        c
+        for c in h.fake.graph_calls
+        if c[1] == "pending_count" and c[2] == "typedb-brain-recall"
+    ]
+
+
+def refresh_pending(h):
+    """What the warm-up and extract threads do: re-read the count the recall path only reads."""
+    h.provider._refresh_pending(h.provider._get_backend("read"))
 
 
 def test_the_first_block_of_a_session_carries_the_nudge_once(make):
     h = make(notes=(N1, N2, make_note("n3", "third note")))
     seed_pending(h)
+    refresh_pending(h)
     first = h.manager.prefetch_all("deploy the brain", session_id="s1")
     last = first.split("\n")[-1]
     assert last.startswith("- [review") and "2 candidate" in last
@@ -388,18 +399,17 @@ def test_the_first_block_of_a_session_carries_the_nudge_once(make):
     h.fake.notes = (*h.fake.notes, make_note("n4", "fourth note"))
     second = h.manager.prefetch_all("deploy the brain again", session_id="s1")
     assert second != "" and "[review" not in second
-    assert (
-        len(pending_calls(h)) == 1
-    )  # the count is read once, never on later prefetches
+    assert pending_calls(h) == []  # never read inside the recall deadline (WR-05)
 
 
 def test_a_new_session_after_a_reset_is_nudged_again(make):
     h = make()
     seed_pending(h, 1)
+    refresh_pending(h)
     assert "1 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s1")
     h.provider.on_session_switch("s2", parent_session_id="s1", reset=True)
     assert "1 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s2")
-    assert len(pending_calls(h)) == 2
+    assert pending_calls(h) == []
 
 
 def test_no_pending_candidates_means_no_line(make):
@@ -410,8 +420,8 @@ def test_no_pending_candidates_means_no_line(make):
 def test_an_empty_recall_leaves_the_nudge_for_the_next_block(make):
     h = make(notes=())
     seed_pending(h)
+    refresh_pending(h)
     assert h.manager.prefetch_all("deploy the brain", session_id="s1") == ""
-    assert pending_calls(h) == []
     h.fake.notes = (N1,)
     assert "2 candidate" in h.manager.prefetch_all("deploy the brain", session_id="s1")
 
@@ -424,6 +434,9 @@ def test_a_failing_pending_count_costs_the_nudge_not_the_notes(make):
         raise ReadFailed("CXN04")
 
     h.fake.graph.pending_count = boom
+    refresh_pending(
+        h
+    )  # fails quietly: the warm-up and extract threads never break on it
     out = h.manager.prefetch_all("deploy the brain", session_id="s1")
     assert "first note" in out and "[review" not in out
     assert not h.provider._breaker.is_open
@@ -435,6 +448,24 @@ def test_a_failing_pending_count_costs_the_nudge_not_the_notes(make):
 def test_prefetch_latency_with_the_nudge_stays_in_the_deadline(make):
     h = make()
     seed_pending(h)
+    refresh_pending(h)
     t0 = time.monotonic()
     h.manager.prefetch_all("deploy the brain", session_id="s1")
     assert time.monotonic() - t0 < 1.5
+
+
+def test_a_slow_pending_count_cannot_make_the_recall_miss_its_deadline(make):
+    """The count is cached by the warm-up thread; prefetch only reads it (WR-05)."""
+    h = make(notes=(N1, N2, make_note("n3", "third note")))
+    seed_pending(h)
+    refresh_pending(h)
+
+    def slow():
+        time.sleep(3)
+        return 99
+
+    h.fake.graph.pending_count = slow
+    t0 = time.monotonic()
+    out = h.manager.prefetch_all("deploy the brain", session_id="s1")
+    assert "2 candidate" in out and time.monotonic() - t0 < 1.5
+    assert not h.provider._breaker.is_open
