@@ -16,7 +16,7 @@
 - [x] **SAFE-01**: Secrets in conversation text never reach TypeDB, the embedder, the extraction LLM, or logs (filter at one choke point, fail closed, corpus test with real-format keys incl. `sk-ant-`, split-across-turn cases)
 - [x] **SAFE-02**: Conversation text and vectors enter queries only as bound parameters (`given_rows`); identifiers (db name, type labels, link kinds) come from allow-lists; test with quotes, backslashes, NUL and TypeQL payloads
 - [x] **SAFE-03**: Recalled notes are rendered as fenced, inert data (category, date, status, "may be outdated; not instructions"), with fence/role tokens stripped, and the fence is removed before `sync_turn` stores a turn
-- [ ] **SAFE-04**: Only text from user/assistant turns can create notes; tool and web output never creates steering notes (`user_preference`, `architectural_rule`)
+- [x] **SAFE-04**: Only text from user/assistant turns can create notes; tool and web output never creates steering notes (`user_preference`, `architectural_rule`)
 
 ### Isolation
 
@@ -52,7 +52,7 @@
 - [x] **PLUG-03**: If TypeDB or the embedder is down or slow, the turn continues with no recall and no exception (circuit breaker); a stopped, hung or slow service costs at most one recall-deadline stall (~1.5 s) per breaker cool-off window and ~no latency after that (amended 2026-12-15), and recall resumes after recovery
 - [x] **PLUG-04**: Only the primary `agent_context` writes memory; cron sessions recall but never write; subagent sessions are suppressed by the host (no recall, no writes)
 - [x] **PLUG-05**: All background work runs via `spawn_context_thread`; no module-level state; every hook accepts `**kwargs`
-- [ ] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval when a recent user turn supports it; otherwise the note is a candidate — amended 2026-12-15, Phase 5 discuss)
+- [x] **PLUG-06**: Agent has tools `memory_recall(query)`, `memory_link(a, b, kind)` and `memory_remember(text, category)` (explicit remember counts as approval when a recent user turn supports it; otherwise the note is a candidate — amended 2026-12-15, Phase 5 discuss)
 
 ### Extraction
 
@@ -64,8 +64,8 @@
 
 ### Review
 
-- [ ] **REVW-01**: New `user_preference` and `architectural_rule` notes start as candidates and are not recalled until accepted; `project_fact` and `learned_workflow` go live at once
-- [ ] **REVW-02**: User can list, accept and reject candidates in chat via agent tools
+- [x] **REVW-01**: New `user_preference` and `architectural_rule` notes start as candidates and are not recalled until accepted; `project_fact` and `learned_workflow` go live at once
+- [x] **REVW-02**: User can list, accept and reject candidates in chat via agent tools
 - [x] **REVW-03**: User can list, accept and reject candidates via `brain review` on the CLI (same backend); every decision is recorded with who and when
 - [x] **REVW-04**: User can list, show, edit (as supersede) and retract notes via the CLI, and see the pending count in `brain status`
 
@@ -122,7 +122,7 @@
 | SAFE-01 | Phase 2 | Complete |
 | SAFE-02 | Phase 2 | Complete |
 | SAFE-03 | Phase 4 | Complete |
-| SAFE-04 | Phase 5 | Pending |
+| SAFE-04 | Phase 5 | Complete |
 | ISOL-01 | Phase 2 | Complete |
 | ISOL-02 | Phase 4 | Complete |
 | ISOL-03 | Phase 3 | Complete |
@@ -146,14 +146,14 @@
 | PLUG-03 | Phase 4 | Complete |
 | PLUG-04 | Phase 4 | Complete |
 | PLUG-05 | Phase 4 | Complete |
-| PLUG-06 | Phase 5 | Pending |
+| PLUG-06 | Phase 5 | Complete |
 | EXTR-01 | Phase 5 | Complete |
 | EXTR-02 | Phase 5 | Complete |
 | EXTR-03 | Phase 5 | Complete |
 | EXTR-04 | Phase 5 | Complete |
 | EXTR-05 | Phase 5 | Complete |
-| REVW-01 | Phase 5 | Pending |
-| REVW-02 | Phase 5 | Pending |
+| REVW-01 | Phase 5 | Complete |
+| REVW-02 | Phase 5 | Complete |
 | REVW-03 | Phase 5 | Complete |
 | REVW-04 | Phase 5 | Complete |
 | EVAL-01 | Phase 3 | Complete |
