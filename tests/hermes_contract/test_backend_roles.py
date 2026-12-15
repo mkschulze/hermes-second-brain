@@ -66,7 +66,7 @@ def test_a_recall_failure_does_not_fail_a_write_in_flight(make):
 
 
 def test_a_write_failure_does_not_close_the_read_backend(make):
-    h = make(manager=False, cooloff_s=0.05)
+    h = make(manager=False, retry_max_s=0.05)
     h.fake.store_fail_n = 1
     h.provider.sync_turn("u", "a")
     wait_for(lambda: len(h.fake.episodes) == 1, "the retried turn")

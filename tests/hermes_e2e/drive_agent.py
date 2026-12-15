@@ -29,9 +29,11 @@ def main(config_path: str) -> int:
         provider = real_load(name, *args, **kwargs)
         if provider is None:
             return provider
-        # test-only knobs, set before initialize(): the test_ database prefix and a short cool-off
+        # test-only knobs, set before initialize(): the test_ database prefix and a short cool-off and writer retry cap
         provider._naming = type(provider._naming)(cfg["db_prefix"])
         provider._breaker.cooloff_s = cfg["cooloff_s"]
+        # the writer's retry cap is its own knob (production 30 s): without it the e2e run waits it out
+        provider._retry_max_s = cfg["cooloff_s"]
         real_sync, real_prefetch = provider.sync_turn, provider.prefetch
 
         @functools.wraps(real_sync)

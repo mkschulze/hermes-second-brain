@@ -10,7 +10,7 @@ from datetime import UTC
 import pytest
 from secret_corpus import ANT, SPLIT_WINDOWS, leaked
 
-from typedb_brain.adapters.typedb.errors import ProjectMissing
+from typedb_brain.adapters.typedb.errors import ProjectMissing, WriteFailed
 
 from .fakes import UNSET
 
@@ -155,7 +155,7 @@ def test_a_refused_turn_is_dropped_and_counted(make, monkeypatch):
 
 
 def test_a_turn_survives_a_store_outage_and_is_stored_once(make):
-    h = make(manager=False, cooloff_s=0.05)
+    h = make(manager=False, retry_max_s=0.05)
     h.fake.store_fail_n = 2
     h.provider.sync_turn("u", "a")
     assert len(stored(h)) == 1
@@ -177,8 +177,48 @@ def test_a_malformed_turn_is_dropped_and_the_next_is_stored(make):
     assert [e[2] for e in stored(h)] == ["user: u2\n\nassistant: a2"]
 
 
+def test_a_deterministic_write_failure_does_not_block_the_queue(make, caplog):
+    h = make(manager=False, retry_max_s=0.01)
+    h.fake.store_exc = WriteFailed("CNT9")
+    with caplog.at_level(logging.WARNING):
+        h.provider.sync_turn("poison-text", "a1")
+        wait_for(lambda: h.provider.dropped == 1)
+    assert "code=CNT9 attempts=5" in caplog.text and "poison-text" not in caplog.text
+    h.fake.store_exc = None
+    h.provider.sync_turn("u2", "a2")
+    assert [e[2] for e in stored(h)] == ["user: u2\n\nassistant: a2"]
+
+
+def test_an_outage_is_retried_without_a_limit(make):
+    h = make(manager=False, retry_max_s=0.01)
+    h.fake.store_fail_n = 12  # ReadFailed("CONN"): far more than the poison limit
+    h.provider.sync_turn("u", "a")
+    assert len(stored(h)) == 1 and h.provider.dropped == 0
+
+
+def test_the_retry_delay_doubles_to_the_cap_and_resets_on_success(make):
+    waits = []
+
+    class Recording(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(0.001)  # do not really wait
+
+    h = make(manager=False, initialize=False, retry_max_s=2.0)
+    h.provider._stop = Recording()
+    h.provider.initialize("s1", **h.init_kwargs)
+    h.fake.store_fail_n = 4
+    h.provider.sync_turn("u", "a")
+    stored(h)
+    assert waits == [0.5, 1.0, 2.0, 2.0]
+    h.fake.store_fail_n = 1
+    h.provider.sync_turn("u", "b")
+    stored(h, 2)
+    assert waits[4:] == [0.5]  # reset by the success in between
+
+
 def test_a_missing_database_is_retried_and_never_created(make):
-    h = make(manager=False, initialize=False, cooloff_s=0.05)
+    h = make(manager=False, initialize=False, retry_max_s=0.05)
     h.factory.open_exc = ProjectMissing()
     h.provider.initialize("s1", **h.init_kwargs)
     h.provider.sync_turn("u", "a")

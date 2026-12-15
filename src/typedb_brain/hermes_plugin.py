@@ -17,6 +17,7 @@ from .adapters.typedb.errors import (
     ProjectMissing,
     ReadFailed,
     SchemaMismatch,
+    WriteFailed,
     error_code,
 )
 from .backend import RECALL_TIMEOUT_MS, WRITE_TIMEOUT_MS, Backend
@@ -41,6 +42,10 @@ _SECRETS_UNREADABLE = "TypeDB credentials are not readable in this Hermes profil
 _MAX_SESSIONS = 64  # injected-id sets kept; the oldest session is dropped first (R-2)
 _WARM_NAME = "typedb-brain-warmup"
 _WRITER_NAME = "typedb-brain-writer"
+_RETRY_FIRST_S = 0.5  # the writer's first retry delay; it doubles up to retry_max_s and resets on success
+_MAX_POISON_ATTEMPTS = (
+    5  # a deterministic write failure is dropped after this many tries (WR-03)
+)
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _MODEL, _MODEL_FAILED = "typedb_brain.model", "typedb_brain.model_failed"
@@ -78,6 +83,7 @@ class TypeDBBrainProvider(MemoryProvider):
         fetch_model: Callable = _default_fetch_model,
         deadline_s: float = 1.5,
         cooloff_s: float = 30.0,
+        retry_max_s: float = 30.0,
         queue_max: int = 256,
     ) -> None:
         super().__init__()
@@ -97,7 +103,9 @@ class TypeDBBrainProvider(MemoryProvider):
         )
         self._download_failed = False
         self._deadline_s = deadline_s
-        self._cooloff_s = cooloff_s
+        self._retry_max_s = (
+            retry_max_s  # the writer's own backoff cap, not the breaker's cool-off
+        )
         self._breaker = Breaker(cooloff_s=cooloff_s)
         # one Backend (one driver) per role, so a failure in one role never closes the other's connection:
         # "read" is shared by recall and warm-up, "write" belongs to the writer thread (CR-01)
@@ -490,6 +498,7 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _drain(self) -> None:
         """The single writer: FIFO, retries each turn through outages, never raises."""
+        delay = min(_RETRY_FIRST_S, self._retry_max_s)
         while True:
             try:
                 item = self._queue.get(timeout=0.5)
@@ -501,11 +510,13 @@ class TypeDBBrainProvider(MemoryProvider):
                 self._queue.task_done()
                 return
             eid, sid, text, recorded_at = item
+            poison = 0  # failures that are not an outage
             while True:
                 backend = None
                 try:
                     backend = self._get_backend("write")
                     backend.add_episode(eid, sid, text, recorded_at=recorded_at)
+                    delay = min(_RETRY_FIRST_S, self._retry_max_s)
                     break
                 except (
                     TypeError,
@@ -516,8 +527,22 @@ class TypeDBBrainProvider(MemoryProvider):
                     break
                 except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
                     self._backend_error(error_code(e), type(e), "write", backend)
-                    if self._stop.is_set() or self._stop.wait(self._cooloff_s):
+                    # An outage or an absent database (open and read failures) is retried for as long as it
+                    # lasts. A failed write on an open connection may be deterministic (schema, size,
+                    # permission): bounded, so it cannot block every later turn (WR-03).
+                    if isinstance(e, WriteFailed) or not isinstance(e, BrainError):
+                        poison += 1
+                        if poison >= _MAX_POISON_ATTEMPTS:
+                            log.warning(
+                                "typedb_brain turn dropped code=%s attempts=%d",
+                                error_code(e),
+                                poison,
+                            )
+                            self.dropped += 1
+                            break
+                    if self._stop.is_set() or self._stop.wait(delay):
                         return  # the turn stays counted as unstored
+                    delay = min(delay * 2, self._retry_max_s)
             self._queue.task_done()
 
     def shutdown(self) -> None:

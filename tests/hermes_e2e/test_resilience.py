@@ -74,8 +74,8 @@ def start(hermes_venv_python, tmp_path, settings, model_dir, llm):
         run.kill()
 
 
-def _wait_episodes(db, session_id: str, want: int, timeout: float = 90.0) -> list:
-    """Episodes of one session once there are `want` of them (the writer retries after the cool-off)."""
+def _wait_episodes(db, session_id: str, want: int, timeout: float = 10.0) -> list:
+    """Episodes of one session once there are `want` of them (the writer retries with a capped backoff)."""
     deadline = time.monotonic() + timeout
     while True:
         mine = [e for e in episodes(db) if e["sid"] == session_id]
@@ -114,8 +114,7 @@ def test_stopped_typedb_costs_nothing_and_everything_resumes(
     first = run.say(DEPLOY)
     assert first["final"] == REPLY and first["recall_count"] >= 1
     baseline = first["seconds"]
-    # Let turn 1's write commit first: a write in flight when the connection is cut blocks the writer
-    # for about 30 s (measured), which is a different scenario from turns queued while down.
+    # Let turn 1's write commit first, so the connection is cut while the writer is idle.
     assert len(_wait_episodes(e2e_project.db, session_id, 1, timeout=10)) == 1
 
     forwarder.stop()
@@ -136,9 +135,10 @@ def test_stopped_typedb_costs_nothing_and_everything_resumes(
     back = run.say(recovery_note)
     assert back["final"] == REPLY and back["recall_count"] >= 1
 
-    # Turns 2 and 3 were queued while TypeDB was down: all four must land (PLUG-02). Measured: the writer
-    # needs about 30 s after the restart to store them (the agent loop never waits for it), so the poll
-    # allows 90 s; the count is never weakened.
+    # Turns 2 and 3 were queued while TypeDB was down: all four must land (PLUG-02). The writer retries
+    # with a backoff capped at cooloff_s (the harness sets it), so it resumes about a second after the
+    # restart (the 10 s poll fails a regression to the 30 s cap). The write Backend's request timeout bounds the one
+    # call still in flight on the dead connection.
     assert len(_wait_episodes(e2e_project.db, session_id, 4)) == 4
     assert run.quit()["event"] == "done"
 
