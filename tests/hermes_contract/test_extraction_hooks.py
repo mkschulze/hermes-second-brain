@@ -118,6 +118,23 @@ def test_the_same_session_end_twice_changes_nothing(make):
     assert h.fake.graph.notes == notes
 
 
+def test_a_session_switch_by_compression_does_not_extract_covered_messages_again(make):
+    h, llm = llm_provider(make)
+    h.manager.on_pre_compress(
+        conversation()
+    )  # session s1: the window is spooled and extracted
+    wait_for(lambda: h.fake.graph.notes and not jobs(h), "the first extraction")
+    notes = dict(h.fake.graph.notes)
+    # Hermes compression: a child session, reset=False, the preserved messages stay in the list
+    h.provider.on_session_switch("s2", parent_session_id="s1", reset=False)
+    h.manager.on_session_end(conversation())
+    time.sleep(0.3)
+    assert not jobs(h) and len(llm.calls) == 1
+    assert h.fake.graph.notes == notes
+    # a new session (reset) has no such memory
+    h.provider.on_session_switch("s3", parent_session_id="s2", reset=True)
+
+
 def test_api_content_and_fenced_secrets_reach_neither_the_spool_nor_the_llm(make):
     msgs = conversation(USER + f" key {ANT} " + FENCE)
     msgs[0]["api_content"] = f"{FENCE} {ANT} API-ONLY-TEXT"

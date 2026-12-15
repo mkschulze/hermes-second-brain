@@ -674,6 +674,8 @@ class TypeDBBrainProvider(MemoryProvider):
         **kwargs,
     ) -> None:
         self._session_id = new_session_id
+        if parent_session_id and not reset:
+            self._inherit_coverage(parent_session_id, new_session_id)
         if reset:
             self._tail = ""  # a new conversation: its first turn must not borrow the old one's end
         if reset or rewound:  # earlier injections are gone from this conversation
@@ -682,6 +684,16 @@ class TypeDBBrainProvider(MemoryProvider):
             self._nudged.pop(new_session_id, None)
             with self._state_lock:
                 self._tools_state.pop(new_session_id, None)
+
+    def _inherit_coverage(self, parent: str, child: str) -> None:
+        """Compression rotates the session id but keeps the preserved messages: the child starts with
+        everything the parent already spooled or extracted, so those messages are not sent again (EXTR-02)."""
+        try:
+            p, c = self._session_key(parent), self._session_key(child)
+            if self._spool is not None and p != c:
+                self._remember(c, self._spool.covered(p) | self._spooled.get(p, set()))
+        except Exception as e:  # noqa: BLE001 - a hook never raises into the host
+            log.warning("typedb_brain session switch failed code=%s", error_code(e))
 
     # -- write path ----------------------------------------------------------------------------
 
