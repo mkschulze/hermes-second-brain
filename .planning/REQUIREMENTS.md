@@ -58,7 +58,7 @@
 
 - [ ] **EXTR-01**: At `on_pre_compress` and `on_session_end`, turns are secret-filtered and spooled to disk, then extracted off-thread into notes, concepts and links
 - [ ] **EXTR-02**: The same messages are never extracted twice (per-session watermark, idempotent keys); a second pass leaves the note count unchanged
-- [ ] **EXTR-03**: Before writing, a new note is checked against existing ones: exact match → no-op, near-duplicate → link, contradiction → supersession, otherwise add (no delete/update)
+- [x] **EXTR-03**: Before writing, a new note is checked against existing ones: exact match → no-op, near-duplicate → link, contradiction → supersession, otherwise add (no delete/update)
 - [ ] **EXTR-04**: Extraction model is configurable, default `claude-sonnet-5-5`; prompt and output schema are versioned; refusals and truncation keep the episode pending for retry
 - [ ] **EXTR-05**: Writes to Hermes' built-in MEMORY.md are mirrored into the graph (removals as retractions)
 
@@ -149,7 +149,7 @@
 | PLUG-06 | Phase 5 | Pending |
 | EXTR-01 | Phase 5 | Pending |
 | EXTR-02 | Phase 5 | Pending |
-| EXTR-03 | Phase 5 | Pending |
+| EXTR-03 | Phase 5 | Complete |
 | EXTR-04 | Phase 5 | Pending |
 | EXTR-05 | Phase 5 | Pending |
 | REVW-01 | Phase 5 | Pending |
