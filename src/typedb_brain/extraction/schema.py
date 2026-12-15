@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from ..core.identifiers import NoteKind
-from .window import Turn, _norm
+from ..core.reconcile import norm_text
+from .window import Turn
 
 EXTRACTION_VERSION = "extract_v1"
 
@@ -87,30 +88,120 @@ _STEERING = (NoteKind.USER_PREFERENCE, NoteKind.ARCHITECTURAL_RULE)
 # really came from tool output (security review).
 MIN_QUOTE_CHARS = 15
 MIN_QUOTE_TOKENS = 3
-MIN_TEXT_SUPPORT = 0.5  # share of the note's content words that appear in the quote
+# Near-full coverage: a model-written steering note may add at most this many content words the
+# user did not say, so a note cannot smuggle an extra instruction behind a real quote (security review).
+MAX_UNSUPPORTED_TOKENS = 1
 # shortcut: tiny DE+EN stopword set and no stemming; upgrade if paraphrases are downgraded too often
 _STOPWORDS = frozenset(
     re.split(
         r"\s+",
         "a an the and or but of to in on at for with by from as is are was be been it this that these "
-        "those i you we they he she not no do does der die das den dem des ein eine einen einem einer "
+        "those i you we they he she do does der die das den dem des ein eine einen einem einer "
         "und oder aber von zu im am auf fuer für mit bei aus als ist sind war sein es dies diese "
-        "ich du wir sie er nicht kein keine",
+        "ich du wir sie er",
     )
 )
 
 
+_NEGATIONS = frozenset(
+    [
+        "not",
+        "no",
+        "never",
+        "nothing",
+        "nor",
+        "without",
+        "cannot",
+        "dont",
+        "doesnt",
+        "wont",
+        "isnt",
+        "cant",
+        "wasnt",
+        "arent",
+        "shouldnt",
+        "wouldnt",
+        "couldnt",
+        "didnt",
+        "havent",
+        "hasnt",
+        "nicht",
+        "nichts",
+        "kein",
+        "keine",
+        "keinen",
+        "keinem",
+        "keiner",
+        "keines",
+        "nie",
+        "niemals",
+        "ohne",
+        "nein",
+    ]
+)
+# one-to-one, so character positions in the original text stay valid
+_APOSTROPHES = str.maketrans(dict.fromkeys("\u2019\u02bc\uff07\u2032\u2018`", "'"))
+_TOKEN = re.compile(r"\w+(?:'\w+)*")
+_CLAUSE_END = re.compile(r"[.!?;,\n]|\b(?:aber|but|jedoch)\b", re.IGNORECASE)
+
+
+def _spans(text: str) -> list[tuple[str, int, int]]:
+    """Word tokens (NFKC, case-folded, in-word apostrophes dropped: don't -> dont) with their span."""
+    return [
+        (norm_text(m.group().replace("'", "")), m.start(), m.end())
+        for m in _TOKEN.finditer(text.translate(_APOSTROPHES))
+    ]
+
+
 def _words(text: str) -> list[str]:
-    return re.findall(r"\w+", text.casefold())
+    return [t for t, _, _ in _spans(text)]
 
 
-def _quote_supports(quote: str, text: str) -> bool:
-    """quote is already normalised; True when it is long enough and covers enough of the note text."""
+def _negated(text: str) -> bool:
+    contraction = re.search(r"n't\b", norm_text(text.translate(_APOSTROPHES)))
+    return bool(_NEGATIONS & set(_words(text))) or contraction is not None
+
+
+def _locate(quote: list[str], turn_text: str) -> tuple[str, str] | None:
+    """(the turn's own characters for the first contiguous run of the quote's words, the clause around
+    it), else None.
+
+    Word-bounded (no mid-word match) and verbatim: what is stored is never the model's string. The
+    clause (up to . ! ? ; , newline, aber/but/jedoch) is where polarity is judged, so a quote cannot
+    cut the negation off ("I would never use tabs" -> "use tabs").
+    """
+    spans, n = _spans(turn_text), len(quote)
+    if n == 0:
+        return None
+    words = [t for t, _, _ in spans]
+    for i in range(len(words) - n + 1):
+        if words[i : i + n] == quote:
+            start, end = spans[i][1], spans[i + n - 1][2]
+            marks = list(_CLAUSE_END.finditer(turn_text))
+            lo = max((m.end() for m in marks if m.end() <= start), default=0)
+            hi = min(
+                (m.start() for m in marks if m.start() >= end), default=len(turn_text)
+            )
+            return turn_text[start:end], turn_text[lo:hi]
+    return None
+
+
+def _quote_supports(quote: str, clause: str, text: str) -> bool:
+    """quote is the verbatim span from the turn; True when it is long enough, covers (nearly) all of
+    the note text and the note has the polarity of the quote's clause."""
     q = _words(quote)
-    if len(quote) < MIN_QUOTE_CHARS or len(q) < MIN_QUOTE_TOKENS:
+    if len(norm_text(quote)) < MIN_QUOTE_CHARS or len(q) < MIN_QUOTE_TOKENS:
         return False
     content = {w for w in _words(text) if w not in _STOPWORDS}
-    return bool(content) and len(content & set(q)) / len(content) >= MIN_TEXT_SUPPORT
+    supported = content & set(q)
+    if not content or _negated(text) != _negated(clause):
+        return False
+    # a negation in the note must be in the quote itself, and is never the one allowed unsupported word
+    if _negated(text) and (not _negated(quote) or _NEGATIONS & (content - set(q))):
+        return False
+    if len(content) <= 2:
+        return len(supported) == len(content)
+    return len(supported) >= max(1, len(content) - MAX_UNSUPPORTED_TOKENS)
 
 
 _LABELS = {
@@ -217,17 +308,18 @@ def validate_extraction(
             continue
         text = n["text"].strip()
         turn = by_index.get(n["evidence_turn"])
-        quote = _norm(n["evidence_quote"])
         if turn is None or not 15 <= len(text) <= 400:
             continue
-        if not quote or quote not in _norm(turn.text):
+        located = _locate(_words(n["evidence_quote"]), turn.text)
+        if located is None:
             continue
+        quote, clause = located
         role = "tool" if turn.untrusted else turn.role
         if category in _STEERING and (
-            role != "user" or not _quote_supports(quote, text)
+            role != "user" or not _quote_supports(quote, clause, text)
         ):  # SAFE-04: no steering note without a user quote that backs the note text
             category = NoteKind.PROJECT_FACT
-        ident = (category, _norm(text))
+        ident = (category, norm_text(text))
         if ident in seen:
             continue
         concepts = tuple(c.strip() for c in n["concepts"] if 0 < len(c.strip()) <= 100)
@@ -239,7 +331,7 @@ def validate_extraction(
                 text,
                 turn.index,
                 role,
-                n["evidence_quote"].strip(),
+                quote,
                 concepts[:8],
                 _date(n["valid_from"]),
             )

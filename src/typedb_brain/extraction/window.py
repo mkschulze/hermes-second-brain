@@ -5,10 +5,10 @@ the previous recall block and tool_calls carry arguments, so neither can reach a
 """
 
 import hashlib
-import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from ..core.reconcile import norm_text
 from ..core.render import strip_fences
 from ..core.secrets import FilterRefused, SecretFilter
 
@@ -63,10 +63,6 @@ class Turn:
     untrusted: bool
 
 
-def _norm(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-
-
 def _text(content: object) -> str:
     """str content as is; list content from its text blocks only (images and the rest are not text)."""
     if isinstance(content, str):
@@ -94,7 +90,7 @@ def is_summary_row(message: Mapping) -> bool:
 
 def message_key(role: str, text: str, nth: int) -> str:
     """Content digest of one message; nth separates the same text said twice in one role."""
-    return hashlib.sha256(f"{role}|{_norm(text)}|{nth}".encode()).hexdigest()[:32]
+    return hashlib.sha256(f"{role}|{norm_text(text)}|{nth}".encode()).hexdigest()[:32]
 
 
 def job_id_for(project: str, version: str, keys: Iterable[str]) -> str:
@@ -136,7 +132,7 @@ def eligible_turns(
         if role == "tool" and len(text) > tool_cap:
             # cap only after filtering: a cut through a key leaves a fragment no pattern matches
             text = secret_filter.clean(text[: tool_cap - 2] + " …")
-        ident = (role, _norm(text))
+        ident = (role, norm_text(text))
         nth = seen[ident] = seen.get(ident, -1) + 1
         turns.append(Turn(i, role, text, message_key(role, text, nth), role == "tool"))
     return turns
