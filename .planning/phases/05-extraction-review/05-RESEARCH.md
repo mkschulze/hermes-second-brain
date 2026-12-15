@@ -600,17 +600,19 @@ This is a dev-only eval. It is NOT the single-use heldout gate (EVAL-03, Phase 6
 | A12 | Refusal frequency on the user's content is low | Pitfall 6 | More dead-letters; fallback model handles |
 | A13 | Server-side `fallbacks` + `output_config.format` interaction not tested | Standard Stack | We use client-side fallback instead |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Schema dependencies from Phases 2/3.** Does schema v1 contain a retraction representation, an `extraction_batch` marker, and a neighbour query that includes candidates and rejected notes? ARCHITECTURE's proposal has none of the three. Recommendation: confirm during Phase 2/3 planning; if absent, add `0002_extraction.tql` in Phase 5 (append-only entities/relations plus a policy tweak).
-2. **Anthropic credential.** Does the user's Hermes use an API key (found in the profile `.env`) or OAuth for Anthropic? With a key, `get_secret` reuses it. With OAuth, the user must supply `ANTHROPIC_API_KEY` (or accept a degraded host-LLM adapter later). Needs the user.
-3. **`memory_remember` strictness.** PLUG-06 says explicit remember = approval. Recommendation: live only when the text is supported by a recent user turn, else candidate. Accept the narrowing? Needs the user.
-4. **`learned_workflow` live-at-once with commands.** REVW-01 says live. Project research flags workflows with shell commands, especially from assistant-only evidence, as the riskiest default. Recommendation: keep live, record `evidence_role`, render an "unverified workflow" flag in recall when evidence is assistant-only. Alternative: candidate for those. Needs the user.
-5. **MEMORY.md `remove` semantics.** EXTR-05 says removals become retractions; agents evict entries to fit the 2200-char cap. Recommendation: follow the requirement but only for notes the mirror itself created; consider a soft retraction (excluded from recall, content kept) for mirror removals. Needs the user.
-6. **Refusal fallback.** Client-side retry on `claude-sonnet-5` for `cyber`/`frontier_llm` (recommended) vs none. Also first-run egress notice wording. Needs a yes.
-7. **Periodic extraction.** Spool a window every 30 turns / 40k chars from `sync_turn(messages=...)` to bound loss for never-ending sessions. Recommended, small. Confirm.
-8. **Mini-eval data.** Which real sessions (if any) may be used as fixtures, after redaction? Needs the user.
-9. **Pending-review nudge.** Show the pending count once per session in the first prefetch block when > 0, in addition to `brain status`. Phase 4 owns the prefetch format; confirm.
+All resolved by 05-CONTEXT.md (2026-12-15), section "Overrides of 05-RESEARCH.md" and the decisions it lists.
+
+1. **Schema dependencies from Phases 2/3.** Does schema v1 contain a retraction representation, an `extraction_batch` marker, and a neighbour query that includes candidates and rejected notes? ARCHITECTURE's proposal has none of the three. Recommendation: confirm during Phase 2/3 planning; if absent, add `0002_extraction.tql` in Phase 5 (append-only entities/relations plus a policy tweak). **RESOLVED: migration 0003 (CONTEXT, Extraction route & persisted state).**
+2. **Anthropic credential.** Does the user's Hermes use an API key (found in the profile `.env`) or OAuth for Anthropic? With a key, `get_secret` reuses it. With OAuth, the user must supply `ANTHROPIC_API_KEY` (or accept a degraded host-LLM adapter later). Needs the user. **RESOLVED: host LLM via PluginLlm + auxiliary task, no plugin-owned key; SDK only as spike fallback (CONTEXT).**
+3. **`memory_remember` strictness.** PLUG-06 says explicit remember = approval. Recommendation: live only when the text is supported by a recent user turn, else candidate. Accept the narrowing? Needs the user. **RESOLVED: intent-backed approval — live only when a recent user turn supports it, else candidate; PLUG-06 amended (CONTEXT, Steering-note safety).**
+4. **`learned_workflow` live-at-once with commands.** REVW-01 says live. Project research flags workflows with shell commands, especially from assistant-only evidence, as the riskiest default. Recommendation: keep live, record `evidence_role`, render an "unverified workflow" flag in recall when evidence is assistant-only. Alternative: candidate for those. Needs the user. **RESOLVED: Claude's discretion — live, evidence_role recorded, unverified flag in recall (CONTEXT).**
+5. **MEMORY.md `remove` semantics.** EXTR-05 says removals become retractions; agents evict entries to fit the 2200-char cap. Recommendation: follow the requirement but only for notes the mirror itself created; consider a soft retraction (excluded from recall, content kept) for mirror removals. Needs the user. **RESOLVED: Claude's discretion — retraction only for mirror-created notes; planner chose soft retraction (05-02 R-4).**
+6. **Refusal fallback.** Client-side retry on `claude-sonnet-5` for `cyber`/`frontier_llm` (recommended) vs none. Also first-run egress notice wording. Needs a yes. **RESOLVED: not applicable on the host-LLM route (no stop_reason); failures keep the episode pending (CONTEXT).**
+7. **Periodic extraction.** Spool a window every 30 turns / 40k chars from `sync_turn(messages=...)` to bound loss for never-ending sessions. Recommended, small. Confirm. **RESOLVED: periodic windows ~30 turns / 40k chars (CONTEXT, Decided autonomously).**
+8. **Mini-eval data.** Which real sessions (if any) may be used as fixtures, after redaction? Needs the user. **RESOLVED: fixtures only, synthetic Claude-authored DE+EN; no real sessions (CONTEXT, Review UX & eval).**
+9. **Pending-review nudge.** Show the pending count once per session in the first prefetch block when > 0, in addition to `brain status`. Phase 4 owns the prefetch format; confirm. **RESOLVED: one pending-count line in the first prefetch block of a session (CONTEXT, Decided autonomously).**
 
 ## Sources
 
