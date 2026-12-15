@@ -1,3 +1,5 @@
+Measured before the WR-01 background fix (effective background ~1,000 notes); the user's gemma decision (2026-12-15) stands.
+
 # Embedder comparison on the dev set (plan 03-12, D-02)
 
 - Date: 2026-12-15

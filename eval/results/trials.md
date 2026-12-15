@@ -2,6 +2,8 @@
 
 Four predeclared single-field trials on the dev set (112 queries, 98 with gold notes), embedder google/embeddinggemma-300m, each on top of the calibrated config (floor 0.42, floor_low 0.42; baseline file eval/results/dev-calibrated.json, A). Each trial changes one RecallConfig field (B). Verdicts are exact McNemar on per-query hit@5 (`python -m eval.compare A B --at default`). Adoption rule: only "B better" (p < 0.05) with stale-leak 0 and canary leaks 0; at most one change. The heldout was not touched.
 
+Re-run on 2026-12-15 after the WR-01 background fix (all 2,000 background notes recallable): the four trials were repeated against the re-run dev-calibrated.json. Every table, p-value and invariant below came out identical to the first run, so the earlier outcome stands.
+
 Invariants and the near-domain negative leak rate were identical in every trial, and equal to dev-calibrated: stale-leak 0 (n=112), canary leaks 0 over 114 probes with control_ok true, off-domain empty-correct 1.0 (7/7), near-domain empty-correct 0.2857 (2/7), so near-domain negative leak rate 0.7143 (5/7).
 
 ## hop_decay=0.4
