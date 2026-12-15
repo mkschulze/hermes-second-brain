@@ -87,6 +87,7 @@ class _Snapshot:
         for row in self._rows(queries.LINK_COUNTS, given):
             links[_value(row, "i")] += 1
         out: dict[str, NoteDetails] = {}
+        roles = self._by_id(queries.NOTE_EVIDENCE, ids, "i", "er")
         for row in self._rows(queries.NOTE_DETAILS, given):
             note_id = _value(row, "i")
             out[note_id] = NoteDetails(
@@ -96,6 +97,7 @@ class _Snapshot:
                 valid_from=_datetime(row, "vf"),
                 last_used_at=_datetime(row, "lu"),
                 link_count=links[note_id],
+                evidence_roles=frozenset(roles.get(note_id, ())),
             )
         return out
 

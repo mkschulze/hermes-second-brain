@@ -478,3 +478,9 @@ DERIVATIONS_OF = (
     "select $i, $sid, $er, $ev;"
 )
 BATCH_STATES = "match $x isa extraction_batch, has batch_key $b, has extraction_state $st; select $b, $st;"
+# evidence_role of each derivation of a note (D-22); no or, like or not {} (typedb#8061)
+NOTE_EVIDENCE = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; $d isa derivation, links (note: $n), has evidence_role $er; "
+    "select $i, $er;"
+)

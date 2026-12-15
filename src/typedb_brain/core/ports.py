@@ -21,6 +21,7 @@ class NoteDetails:
     valid_from: datetime
     last_used_at: datetime | None
     link_count: int
+    evidence_roles: frozenset[str] = frozenset()  # of its derivations (D-22)
 
 
 @dataclass(frozen=True)

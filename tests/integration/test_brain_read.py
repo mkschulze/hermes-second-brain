@@ -198,3 +198,24 @@ def test_backend_write_pass_throughs(seeded, secret_filter):
     assert seeded.commit(plan) and not seeded.commit(plan)
     assert seeded.covered_keys("s1") >= {"k4"}
     assert seeded.status_counts().batches == {"done": 2, "pending": 1}
+
+
+def test_details_carry_the_evidence_roles_of_their_derivations(seeded, repo):
+    repo.add_session("s2")
+    assert repo.add_derivation(
+        "n_b",
+        source_kind=SourceKind.SESSION,
+        source_id="s1",
+        evidence_role=EvidenceRole.ASSISTANT,
+    )
+    assert repo.add_derivation(
+        "n_b",
+        source_kind=SourceKind.SESSION,
+        source_id="s2",
+        evidence_role=EvidenceRole.TOOL,
+    )
+    with seeded._reader.snapshot() as snap:
+        got = snap.details(["n_a", "n_b", "n_c"])
+    assert got["n_a"].evidence_roles == {"user"}
+    assert got["n_b"].evidence_roles == {"assistant", "tool"}
+    assert got["n_c"].evidence_roles == frozenset()
