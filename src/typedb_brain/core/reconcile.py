@@ -16,9 +16,12 @@ from types import MappingProxyType
 
 from .identifiers import NoteKind
 
-# Per embedder model id: (t_dup, t_rel). Calibrated offline by `python -m eval.reconcile calibrate`;
-# equals eval/results/reconcile-v1.json (a unit test pins them equal). Unknown models get the seeds.
-CALIBRATED_THRESHOLDS: MappingProxyType[str, tuple[float, float]] = MappingProxyType({})
+# Per embedder model id: (t_dup, t_rel). Calibrated offline on 2026-12-15 by `python -m eval.reconcile
+# calibrate` on the synthetic mini-eval; equals eval/results/reconcile-v1.json (a unit test pins them
+# equal). Unknown models get the seeds.
+CALIBRATED_THRESHOLDS: MappingProxyType[str, tuple[float, float]] = MappingProxyType(
+    {"google/embeddinggemma-300m": (0.97, 0.5)}
+)
 
 RECONCILE_VERSION = "reconcile_v1"
 DECISIONS = ("add", "duplicate", "refines", "contradicts", "supersedes", "related")

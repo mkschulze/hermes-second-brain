@@ -144,3 +144,48 @@ def test_validator_rejects_broken_fixtures(data):
 
     for edit in (drop_response, drop_class, leak_id, unsupported_quote):
         assert _mutated(data, edit), edit.__name__
+
+
+def _result() -> dict:
+    return json.loads(ev.RESULT_PATH.read_text("utf-8"))
+
+
+def test_calibrated_thresholds_equal_the_result_file():
+    from typedb_brain.core.reconcile import CALIBRATED_THRESHOLDS
+
+    d = _result()
+    model = d["embedder"]["model_id"]
+    assert CALIBRATED_THRESHOLDS[model] == (d["t_dup"], d["t_rel"])
+    cfg = ReconcileConfig.for_model(model)
+    assert (cfg.t_dup, cfg.t_rel) == (d["t_dup"], d["t_rel"])
+    assert 0.8 <= d["t_dup"] <= 0.99 and 0.4 <= d["t_rel"] < d["t_dup"]
+    assert ReconcileConfig.for_model("unknown/model") == ReconcileConfig()
+
+
+def test_calibrated_result_matches_the_committed_fixtures(data):
+    import hashlib
+
+    d = _result()
+    assert (
+        d["fixtures"]["pairs_sha256"]
+        == hashlib.sha256(ev.PAIRS_PATH.read_bytes()).hexdigest()
+    )
+    assert (
+        d["fixtures"]["responses_sha256"]
+        == hashlib.sha256(ev.RESPONSES_PATH.read_bytes()).hexdigest()
+    )
+    assert d["fixtures"]["n_pairs"] == len(data[0])
+
+
+def test_calibrated_result_records_provenance_and_the_second_opinion_default(data):
+    d = _result()
+    assert d["embedder"]["prefix_fingerprint"] and d["embedder"]["dim"] == 768
+    assert set(d["histograms"]) == set(ev.GOLDS)
+    pairs, responses = data
+    off = ev.score(pairs, responses, ReconcileConfig(), None)["second_opinion_off"]
+    assert d["llm_stage"]["second_opinion_off"] == off
+    assert d["second_opinion"]["default"] is ReconcileConfig().second_opinion
+    assert (
+        d["bands"]["duplicate_precision"] is None
+        or d["bands"]["duplicate_precision"] >= 0.99
+    )

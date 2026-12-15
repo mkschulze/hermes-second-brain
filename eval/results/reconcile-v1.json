@@ -1,0 +1,371 @@
+{
+  "format": "typedb-brain-reconcile/1",
+  "set": "reconcile-mini",
+  "date": "2026-12-15",
+  "embedder": {
+    "model_id": "google/embeddinggemma-300m",
+    "dim": 768,
+    "prefix_fingerprint": "527fce29738b7dd8",
+    "onnx_sha256": {
+      "models--jinaai--jina-embeddings-v2-base-de/snapshots/3f9eede875721714945b6a99a3198299243cf2be/onnx/model.onnx": "51654b7441fbfcfef6598b01cbd1ea925ca0f0cad81202fcd36fee325783f1b0",
+      "models--onnx-community--embeddinggemma-300m-ONNX/onnx_snapshots/5090578d9565bb06545b4552f76e6bc2c93e4a66/onnx/model.onnx": "ea91fd315a7c152d427d231746f0f811a1ac93beaba656abfdf2b24e091265e4",
+      "models--onnx-community--embeddinggemma-300m-ONNX/onnx_snapshots/5090578d9565bb06545b4552f76e6bc2c93e4a66/onnx/model.onnx_data": "ef835ae565d8695236652475903078e8ed794c7c35faf1164d78ec3238e8a88d",
+      "models--onnx-community--embeddinggemma-300m-ONNX/snapshots/5090578d9565bb06545b4552f76e6bc2c93e4a66/onnx/model.onnx": "ea91fd315a7c152d427d231746f0f811a1ac93beaba656abfdf2b24e091265e4",
+      "models--onnx-community--embeddinggemma-300m-ONNX/snapshots/5090578d9565bb06545b4552f76e6bc2c93e4a66/onnx/model.onnx_data": "ef835ae565d8695236652475903078e8ed794c7c35faf1164d78ec3238e8a88d"
+    }
+  },
+  "versions": {
+    "fastembed": "0.9.1",
+    "onnxruntime": "1.32.0"
+  },
+  "fixtures": {
+    "pairs_sha256": "3fdea7941dd4abd27223e7a6909b02398d76f80d884c45021d15d2ec9530120a",
+    "responses_sha256": "9f4254f89c02aaa74c433c4b224a3f38019e3f9413f6233680cc9f3771d48450",
+    "n_pairs": 96
+  },
+  "rules": {
+    "t_dup": "smallest grid value in [0.80, 0.99] step 0.005 with duplicate-band precision >= 0.99 (score and token guard)",
+    "t_rel": "largest grid value in [0.40, 0.90] step 0.01 with >= 0.95 of the non-new pairs at or above it"
+  },
+  "t_dup": 0.97,
+  "t_rel": 0.5,
+  "histograms": {
+    "duplicate": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        5,
+        6,
+        3
+      ],
+      "min": 0.7174,
+      "max": 0.9705,
+      "mean": 0.8972
+    },
+    "related": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        0,
+        5,
+        3,
+        3,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      "min": 0.3973,
+      "max": 0.7529,
+      "mean": 0.5554
+    },
+    "refines": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        0,
+        4,
+        5,
+        2,
+        2,
+        0
+      ],
+      "min": 0.5765,
+      "max": 0.9377,
+      "mean": 0.8007
+    },
+    "contradicts": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        2,
+        2,
+        3,
+        5,
+        3
+      ],
+      "min": 0.6833,
+      "max": 0.9596,
+      "mean": 0.883
+    },
+    "supersedes": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        5,
+        2,
+        4,
+        2,
+        3
+      ],
+      "min": 0.7693,
+      "max": 0.9671,
+      "mean": 0.8648
+    },
+    "new": {
+      "bin_width": 0.05,
+      "counts": [
+        0,
+        0,
+        0,
+        2,
+        3,
+        4,
+        4,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "min": 0.1692,
+      "max": 0.4481,
+      "mean": 0.2925
+    }
+  },
+  "bands": {
+    "t_dup": 0.97,
+    "t_rel": 0.5,
+    "table": {
+      "duplicate": {
+        "duplicate": 1,
+        "related": 0,
+        "refines": 0,
+        "contradicts": 0,
+        "supersedes": 0,
+        "new": 0
+      },
+      "reconcile": {
+        "duplicate": 15,
+        "related": 13,
+        "refines": 16,
+        "contradicts": 16,
+        "supersedes": 16,
+        "new": 0
+      },
+      "add": {
+        "duplicate": 0,
+        "related": 3,
+        "refines": 0,
+        "contradicts": 0,
+        "supersedes": 0,
+        "new": 16
+      }
+    },
+    "duplicate_precision": 1.0,
+    "duplicate_recall": 0.0625,
+    "non_new_reach_reconcile": 0.9625,
+    "new_stay_add": 1.0
+  },
+  "llm_stage": {
+    "reconcile_version": "reconcile_v1",
+    "second_opinion_off": {
+      "second_opinion": false,
+      "confusion": {
+        "duplicate": {
+          "duplicate": 14,
+          "related": 1,
+          "refines": 0,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 0
+        },
+        "related": {
+          "duplicate": 0,
+          "related": 13,
+          "refines": 1,
+          "contradicts": 2,
+          "supersedes": 0,
+          "add": 0
+        },
+        "refines": {
+          "duplicate": 1,
+          "related": 0,
+          "refines": 14,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 0
+        },
+        "contradicts": {
+          "duplicate": 1,
+          "related": 0,
+          "refines": 0,
+          "contradicts": 15,
+          "supersedes": 0,
+          "add": 0
+        },
+        "supersedes": {
+          "duplicate": 0,
+          "related": 0,
+          "refines": 0,
+          "contradicts": 1,
+          "supersedes": 15,
+          "add": 0
+        },
+        "new": {
+          "duplicate": 0,
+          "related": 1,
+          "refines": 0,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 14
+        }
+      },
+      "raw_false_supersede_rate": 0.1375,
+      "false_supersede_rate": 0.0,
+      "supersede_precision": 1.0,
+      "missed_supersede_rate": 0.0625,
+      "counts": {
+        "raw_false_supersedes": 11,
+        "false_supersedes": 0,
+        "true_supersedes": 15,
+        "missed": 1
+      }
+    },
+    "second_opinion_on": {
+      "second_opinion": true,
+      "confusion": {
+        "duplicate": {
+          "duplicate": 14,
+          "related": 1,
+          "refines": 0,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 0
+        },
+        "related": {
+          "duplicate": 0,
+          "related": 13,
+          "refines": 1,
+          "contradicts": 2,
+          "supersedes": 0,
+          "add": 0
+        },
+        "refines": {
+          "duplicate": 1,
+          "related": 0,
+          "refines": 14,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 0
+        },
+        "contradicts": {
+          "duplicate": 1,
+          "related": 0,
+          "refines": 0,
+          "contradicts": 15,
+          "supersedes": 0,
+          "add": 0
+        },
+        "supersedes": {
+          "duplicate": 0,
+          "related": 0,
+          "refines": 0,
+          "contradicts": 2,
+          "supersedes": 14,
+          "add": 0
+        },
+        "new": {
+          "duplicate": 0,
+          "related": 1,
+          "refines": 0,
+          "contradicts": 1,
+          "supersedes": 0,
+          "add": 14
+        }
+      },
+      "raw_false_supersede_rate": 0.1375,
+      "false_supersede_rate": 0.0,
+      "supersede_precision": 1.0,
+      "missed_supersede_rate": 0.125,
+      "counts": {
+        "raw_false_supersedes": 11,
+        "false_supersedes": 0,
+        "true_supersedes": 14,
+        "missed": 2
+      }
+    }
+  },
+  "second_opinion": {
+    "default": false,
+    "removed_false_supersedes": 0,
+    "added_missed_supersedes": 1,
+    "reason": "on the fixture the second opinion removes 0 false supersede(s) after the code gates and adds 1 missed supersede(s); it does not earn its extra call; revisit with real-model data in Phase 6."
+  }
+}
