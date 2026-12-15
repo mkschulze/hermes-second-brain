@@ -12,7 +12,7 @@ from fake_embedder import FakeEmbedder
 from eval import runner
 from eval.cache import EmbeddingCache
 from eval.fixtures import load
-from eval.metrics import METRIC_LINES
+from eval.metrics import METRIC_LINES, choose_floor
 from typedb_brain.core.recall import RecallConfig, RecallEngine
 
 pytestmark = pytest.mark.integration
@@ -33,7 +33,7 @@ def _cache(root, embedder):
     )
 
 
-def _run(driver, root, *, dataset=None, paths=(SAMPLE,), embedder=None):
+def _run(driver, root, *, dataset=None, paths=(SAMPLE,), embedder=None, **flags):
     embedder = embedder or _embedder()
     return runner.run_eval(
         driver,
@@ -45,6 +45,7 @@ def _run(driver, root, *, dataset=None, paths=(SAMPLE,), embedder=None):
         cache=_cache(root, embedder),
         naming=TEST_NAMING,
         fixture_paths=paths,
+        **flags,
     )
 
 
@@ -73,6 +74,13 @@ def spy(monkeypatch):
 @pytest.fixture(scope="module")
 def sample_run(driver, tmp_path_factory):
     return _run(driver, tmp_path_factory.mktemp("cache"))
+
+
+@pytest.fixture(scope="module")
+def flag_run(driver, tmp_path_factory):
+    return _run(
+        driver, tmp_path_factory.mktemp("cache"), ablation=True, sweep_floors=True
+    )
 
 
 def test_run_eval_on_the_sample(driver, spy, tmp_path):
@@ -238,3 +246,54 @@ def test_result_schema_is_pinned(sample_run):
     assert r["canary"]["queries"] == 2 + len(r["per_query"])
     assert r["schema_version"] >= 1
     json.dumps(r)  # the whole result is JSON
+
+
+def test_result_schema_with_ablation_and_sweep(flag_run, sample_run):
+    r = flag_run
+    assert set(r) == runner.RESULT_KEYS | {"variants", "sweep"}
+    assert set(r["variants"]) == {"full", "vector", "vector+concept"}
+    for v in r["variants"].values():
+        assert set(v) == {"metrics", "per_query"}
+        assert set(v["metrics"]) == set(METRIC_LINES)
+        assert len(v["per_query"]) == len(r["per_query"])
+    assert r["variants"]["full"]["metrics"] == r["metrics"]
+    assert r["variants"]["full"]["per_query"] == r["per_query"]
+    # the flags change nothing about the full run (compare ids: timings differ run to run)
+    assert [o["injected"] for o in r["per_query"]] == [
+        o["injected"] for o in sample_run["per_query"]
+    ]
+    sweep = r["sweep"]
+    assert set(sweep) == {"rows", "chosen"}
+    assert all(set(row) == {"floor", "floor_low", "metrics"} for row in sweep["rows"])
+    floors = [row["floor"] for row in sweep["rows"][: len(runner.FLOORS)]]
+    assert floors == runner.FLOORS
+    assert all(
+        row["floor_low"] == min(RecallConfig().floor_low, row["floor"])
+        for row in sweep["rows"][: len(runner.FLOORS)]
+    )
+    chosen = sweep["chosen"]
+    assert set(chosen) == {"floor", "floor_low", "metrics", "per_query"}
+    assert chosen["floor"] == choose_floor(sweep["rows"][: len(runner.FLOORS)])
+    low_rows = sweep["rows"][len(runner.FLOORS) :]
+    assert low_rows[0]["floor_low"] == 0.25
+    assert all(row["floor"] == chosen["floor"] for row in low_rows)
+    assert chosen["floor_low"] == choose_floor(low_rows, key="floor_low")
+    assert "negative-offdomain" in chosen["metrics"]
+    assert "negative-near" in chosen["metrics"]
+    json.dumps(r)
+
+
+def test_set_config_override_reaches_the_run(driver, tmp_path):
+    cfg = runner.parse_set_config(["hop_decay=0.4", "expansion=false"])
+    r = runner.run_eval(
+        driver,
+        load([SAMPLE]),
+        _embedder(),
+        embedding=TEST_EMBEDDING,
+        config=cfg,
+        background=BACKGROUND,
+        cache=_cache(tmp_path, _embedder()),
+        naming=TEST_NAMING,
+        fixture_paths=(SAMPLE,),
+    )
+    assert r["config"]["hop_decay"] == 0.4 and r["config"]["expansion"] is False
