@@ -5,6 +5,7 @@ check_schema checks the shape, validate_extraction drops what is not provable an
 categories (SAFE-04). Any change to EXTRACT_INSTRUCTIONS or EXTRACT_SCHEMA must bump EXTRACTION_VERSION.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -81,6 +82,37 @@ when the relation is explicit.
 Output only the JSON object. No explanations."""
 
 _STEERING = (NoteKind.USER_PREFERENCE, NoteKind.ARCHITECTURAL_RULE)
+
+# A steering note must be backed by its quote: a trivial user quote ("ok") cannot carry text that
+# really came from tool output (security review).
+MIN_QUOTE_CHARS = 15
+MIN_QUOTE_TOKENS = 3
+MIN_TEXT_SUPPORT = 0.5  # share of the note's content words that appear in the quote
+# shortcut: tiny DE+EN stopword set and no stemming; upgrade if paraphrases are downgraded too often
+_STOPWORDS = frozenset(
+    re.split(
+        r"\s+",
+        "a an the and or but of to in on at for with by from as is are was be been it this that these "
+        "those i you we they he she not no do does der die das den dem des ein eine einen einem einer "
+        "und oder aber von zu im am auf fuer für mit bei aus als ist sind war sein es dies diese "
+        "ich du wir sie er nicht kein keine",
+    )
+)
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.casefold())
+
+
+def _quote_supports(quote: str, text: str) -> bool:
+    """quote is already normalised; True when it is long enough and covers enough of the note text."""
+    q = _words(quote)
+    if len(quote) < MIN_QUOTE_CHARS or len(q) < MIN_QUOTE_TOKENS:
+        return False
+    content = {w for w in _words(text) if w not in _STOPWORDS}
+    return bool(content) and len(content & set(q)) / len(content) >= MIN_TEXT_SUPPORT
+
+
 _LABELS = {
     "user": "user:",
     "assistant": "assistant:",
@@ -191,9 +223,9 @@ def validate_extraction(
         if not quote or quote not in _norm(turn.text):
             continue
         role = "tool" if turn.untrusted else turn.role
-        if (
-            category in _STEERING and role != "user"
-        ):  # SAFE-04: no steering note without a user quote
+        if category in _STEERING and (
+            role != "user" or not _quote_supports(quote, text)
+        ):  # SAFE-04: no steering note without a user quote that backs the note text
             category = NoteKind.PROJECT_FACT
         ident = (category, _norm(text))
         if ident in seen:
