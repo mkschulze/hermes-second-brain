@@ -325,7 +325,14 @@ class TypeDBBrainProvider(MemoryProvider):
         try:
             from .adapters.embedder import default_model_dir
 
-            backend = self._get_backend("read")
+            try:
+                backend = self._get_backend("read")
+            except ReadFailed as e:
+                if e.code == "CLOSED":
+                    raise
+                # the first connection can pay for loading the database and exceed the short request
+                # timeout, which the load survives: one retry before the failure counts (WR-02)
+                backend = self._get_backend("read")
             model_dir = (
                 Path(self._model_dir) if self._model_dir else default_model_dir()
             )

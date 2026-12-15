@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from typedb_brain.adapters.typedb.errors import ReadFailed
+
 from .fakes import EMBEDDING, UNSET, fetch_stub, join_warmup
 
 pytestmark = pytest.mark.hermes
@@ -112,3 +114,31 @@ def test_prefetch_never_waits_for_the_download(make):
     assert [e[3] for e in fetches(h)] == ["typedb-brain-warmup"]
     assert threading.current_thread().name != "typedb-brain-warmup"
     assert h.manager.prefetch_all(QUERY, session_id="s1") != ""
+
+
+def test_a_slow_first_open_is_retried_once_before_it_counts_as_a_failure(make):
+    h = make(initialize=False, manager=False)
+    real, calls = h.factory, []
+
+    def slow_first(*a, **kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ReadFailed(
+                "CXN39"
+            )  # the handshake timed out while the server loaded the database
+        return real(*a, **kw)
+
+    h.provider._open_backend = slow_first
+    h.provider.initialize("s1", **h.init_kwargs)
+    join_warmup()
+    assert len(calls) == 2 and h.provider._embedder is not None
+    assert h.notices == [] and h.provider._breaker.allow()
+
+
+def test_two_failed_opens_still_count_once_and_post_the_notice(make):
+    h = make(initialize=False, manager=False)
+    h.factory.open_exc = ReadFailed("CXN04")
+    h.provider.initialize("s1", **h.init_kwargs)
+    join_warmup()
+    assert h.factory.opens == 2 and h.provider._embedder is None
+    assert [n.key for n in h.notices] == ["typedb_brain.down"]
