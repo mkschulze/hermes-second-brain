@@ -292,7 +292,7 @@ def rec(*decisions):
     }
 
 
-NEW = "The project database listens on port 1760 for all clients."
+NEW = "The project database lives on port 1760."
 OLDER = "The project database listens on port 1760 for every client."
 
 
@@ -313,7 +313,11 @@ def test_duplicate_band_adds_no_note_and_only_user_words_add_evidence(evidence, 
     g = FakeGraph()
     old = seed(g, OLDER, vec(1.0))
     emb = Mapped({NEW: vec(0.98)})
-    quote = Q if evidence == 2 else "stop the writer"
+    quote = (
+        "project database is called hermes_memory_taxon and lives on port 1760"
+        if evidence == 2
+        else "stop the writer"
+    )
     n = note(text=NEW, evidence_turn=evidence, evidence_quote=quote)
     out = go(job(), RecordedLlm([reply(n)]), g, emb=emb)
     assert out.plan.notes == ()

@@ -315,10 +315,12 @@ def validate_extraction(
             continue
         quote, clause = located
         role = "tool" if turn.untrusted else turn.role
-        if category in _STEERING and (
-            role != "user" or not _quote_supports(quote, clause, text)
-        ):  # SAFE-04: no steering note without a user quote that backs the note text
-            category = NoteKind.PROJECT_FACT
+        if role == "user" and not _quote_supports(quote, clause, text):
+            role = "assistant"  # "user" evidence only when the user's words back the note (D-22 unverified marker)
+        if category in _STEERING and role != "user":
+            category = (
+                NoteKind.PROJECT_FACT
+            )  # SAFE-04: no steering note without a user quote that backs the note text
         ident = (category, norm_text(text))
         if ident in seen:
             continue
