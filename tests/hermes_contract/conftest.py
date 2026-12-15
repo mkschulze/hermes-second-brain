@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,12 @@ def hermes_src():
             )
     # appended, never inserted at 0: Hermes ships a top-level tests package that would shadow ours
     sys.path.append(str(ref))
+    try:
+        import dotenv  # noqa: F401
+    except ImportError:
+        # hermes_cli.env_loader imports dotenv only as an install sentinel (its parser is its own);
+        # a stub keeps python-dotenv, a package nobody approved here, out of the dev dependencies
+        sys.modules["dotenv"] = types.ModuleType("dotenv")
     return ref
 
 
