@@ -95,14 +95,24 @@ FLOW = note(
 )
 
 
-def go(j, llm, graph=None, *, ready=True, attempts=0, secret_filter=FILTER):
+def go(
+    j,
+    llm,
+    graph=None,
+    *,
+    ready=True,
+    attempts=0,
+    secret_filter=FILTER,
+    emb=None,
+    cfg=CFG,
+):
     return run_job(
         j,
         llm=llm,
-        embedder=embedder(ready),
+        embedder=emb or embedder(ready),
         graph=graph if graph is not None else FakeGraph(),
         secret_filter=secret_filter,
-        cfg=CFG,
+        cfg=cfg,
         attempts=attempts,
         now=AT,
     )
@@ -219,3 +229,270 @@ def test_not_ready_embedder_is_a_retry_without_an_llm_call():
 
 def test_window_uses_the_shared_normaliser():
     assert not hasattr(window, "_norm") and window.norm_text is not None
+
+
+# ---- Task 2: dedup and reconcile -----------------------------------------------------------------
+import math
+import re
+from pathlib import Path
+
+from typedb_brain.core.extraction_model import (
+    CommitPlan,
+    PlannedNote,
+    PlannedRetraction,
+)
+from typedb_brain.extraction.pipeline import Disabled, Retry
+
+DIM = 64
+OLD = datetime(2026, 1, 1, tzinfo=UTC)
+Q = "database is called hermes_memory_taxon"
+
+
+def vec(cos, base=0, other=1):
+    v = [0.0] * DIM
+    v[base], v[other] = cos, math.sqrt(1 - cos * cos)
+    return v
+
+
+class Mapped:
+    """text -> given vector; any other text gets its own axis, so unrelated texts have cosine 0."""
+
+    model_id, dim, prefix_fingerprint, ready = "test/mapped", DIM, "", True
+
+    def __init__(self, table):
+        self.table, self._next = dict(table), DIM - 1
+
+    def embed_documents(self, texts):
+        out = []
+        for t in texts:
+            if t not in self.table:
+                self.table[t] = vec(1.0, self._next, self._next - 1)
+                self._next -= 2
+            out.append(self.table[t])
+        return out
+
+
+def seed(g, text, v, *, kind=NoteKind.PROJECT_FACT, origin=Origin.EXTRACTION):
+    nid = note_id_for(PROJECT, kind, text)
+    n = PlannedNote(nid, kind, FILTER.clean(text), OLD, origin, tuple(v))
+    g.commit(CommitPlan(origin, AT, notes=(n,)))
+    return nid
+
+
+def pn(text, **kw):
+    return note(text=text, evidence_turn=2, evidence_quote=Q, **kw)
+
+
+def rec(*decisions):
+    return {
+        "decisions": [
+            {"item": i, "decision": d, "target": t, "evidence_quote": q}
+            for i, (d, t, q) in enumerate(decisions)
+        ]
+    }
+
+
+NEW = "The project database listens on port 1760 for all clients."
+OLDER = "The project database listens on port 1760 for every client."
+
+
+def test_an_exact_match_in_any_category_is_a_no_op_even_when_retracted():
+    g = FakeGraph()
+    nid = seed(g, NEW, vec(1.0), kind=NoteKind.LEARNED_WORKFLOW)
+    g.commit(CommitPlan(Origin.CLI, AT, retractions=(PlannedRetraction(nid, "u"),)))
+    llm = RecordedLlm([reply(pn(NEW))])
+    out = go(job(), llm, g)
+    assert out.plan.notes == () and out.plan.derivations == ()
+    assert len(llm.calls) == 1 and len(g.notes) == 1
+
+
+@pytest.mark.parametrize(
+    ("evidence", "expect"), [(2, "user"), (4, None)], ids=["user", "assistant"]
+)
+def test_duplicate_band_adds_no_note_and_only_user_words_add_evidence(evidence, expect):
+    g = FakeGraph()
+    old = seed(g, OLDER, vec(1.0))
+    emb = Mapped({NEW: vec(0.98)})
+    quote = Q if evidence == 2 else "stop the writer"
+    n = note(text=NEW, evidence_turn=evidence, evidence_quote=quote)
+    out = go(job(), RecordedLlm([reply(n)]), g, emb=emb)
+    assert out.plan.notes == ()
+    got = [(d.note_id, d.evidence_role.value) for d in out.plan.derivations]
+    assert got == ([] if expect is None else [(old, expect)])
+
+
+@pytest.mark.parametrize("status", ["rejected", "candidate"])
+def test_a_duplicate_of_a_rejected_or_candidate_note_does_nothing(status):
+    g = FakeGraph()
+    if status == "rejected":
+        old = seed(g, OLDER, vec(1.0))
+        g.decisions[old] = {"rejected"}
+    else:
+        seed(g, OLDER, vec(1.0), kind=NoteKind.USER_PREFERENCE)
+    out = go(job(), RecordedLlm([reply(pn(NEW))]), g, emb=Mapped({NEW: vec(0.98)}))
+    assert out.plan.notes == () and out.plan.derivations == ()
+
+
+def test_a_changed_number_goes_to_reconcile_not_duplicate():
+    g = FakeGraph()
+    seed(g, "The project database listens on port 1750 for all clients.", vec(1.0))
+    llm = RecordedLlm([reply(pn(NEW)), rec(("add", 0, ""))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.98)}))
+    assert len(llm.calls) == 2 and out.added == 1
+
+
+@pytest.mark.parametrize(
+    ("decision", "notes", "link"),
+    [
+        ("add", 1, None),
+        ("duplicate", 0, None),
+        ("refines", 1, "refines"),
+        ("related", 1, "related"),
+        ("contradicts", 1, "contradicts"),
+    ],
+)
+def test_one_reconcile_call_maps_each_decision(decision, notes, link):
+    g = FakeGraph()
+    old = seed(g, OLDER, vec(1.0))
+    target = 0 if decision == "add" else 1
+    llm = RecordedLlm([reply(pn(NEW)), rec((decision, target, ""))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}))
+    assert len(llm.calls) == 2 and len(out.plan.notes) == notes
+    assert [(k.kind.value, k.target) for k in out.plan.links] == (
+        [] if link is None else [(link, old)]
+    )
+    shown = llm.calls[1]["text"]
+    assert "[1]" in shown and old not in shown
+    assert llm.calls[1]["schema_name"] == "typedb_brain_reconcile_v1"
+
+
+def _four(g):
+    texts = [
+        f"The project database setting number {i} is configured." for i in range(4)
+    ]
+    olds = [
+        f"The project database setting number {i} was configured." for i in range(4)
+    ]
+    for i, t in enumerate(olds):
+        seed(g, t, vec(1.0, i * 2, i * 2 + 1))
+    return texts, {t: vec(0.8, i * 2, i * 2 + 1) for i, t in enumerate(texts)}
+
+
+def test_supersedes_needs_every_gate_and_at_most_three_per_window():
+    g = FakeGraph()
+    texts, table = _four(g)
+    quote = "lives on port 1760"  # verbatim in the user turn
+    llm = RecordedLlm(
+        [reply(*[pn(t) for t in texts]), rec(*[("supersedes", 1, quote)] * 4)]
+    )
+    out = go(job(), llm, g, emb=Mapped(table))
+    assert len(out.plan.supersessions) == 3 and len(out.plan.notes) == 4
+    assert [k.kind.value for k in out.plan.links] == ["contradicts"]
+
+
+def test_a_supersede_quoting_an_assistant_turn_becomes_contradicts():
+    g = FakeGraph()
+    old = seed(g, OLDER, vec(1.0))
+    quote = "stop the writer, run the migration"  # assistant words only
+    llm = RecordedLlm([reply(pn(NEW)), rec(("supersedes", 1, quote))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}))
+    assert out.plan.supersessions == ()
+    assert [(k.kind.value, k.target) for k in out.plan.links] == [("contradicts", old)]
+    assert len(out.plan.notes) == 1
+
+
+def test_a_passing_supersede_replaces_the_target():
+    g = FakeGraph()
+    old = seed(g, OLDER, vec(1.0))
+    llm = RecordedLlm([reply(pn(NEW)), rec(("supersedes", 1, "lives on port 1760"))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}))
+    (s,) = out.plan.supersessions
+    assert (s.older, out.plan.links) == (old, ())
+    assert g.commit(out.plan) and not g.is_recallable(old)
+
+
+@pytest.mark.parametrize(("second", "applied"), [("supersedes", 1), ("add", 0)])
+def test_second_opinion_must_agree_before_a_supersede(second, applied):
+    g = FakeGraph()
+    seed(g, OLDER, vec(1.0))
+    cfg = ReconcileConfig(second_opinion=True)
+    again = (
+        rec(("supersedes", 1, "x")) if second == "supersedes" else rec(("add", 0, ""))
+    )
+    llm = RecordedLlm(
+        [reply(pn(NEW)), rec(("supersedes", 1, "lives on port 1760")), again]
+    )
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}), cfg=cfg)
+    assert len(llm.calls) == 3 and len(out.plan.supersessions) == applied
+
+
+def test_every_supersession_comes_from_the_gate():
+    path = Path(__file__).parents[2] / "src/typedb_brain/extraction/pipeline.py"
+    src = path.read_text()
+    assert len(re.findall(r"PlannedSupersession\(", src)) == 1
+    assert src.index("gate_supersede(") < src.index("PlannedSupersession(c.note_id")
+
+
+def test_a_model_duplicate_of_a_near_miss_is_only_related():
+    g = FakeGraph()
+    old = seed(
+        g, "The project database listens on port 1750 for all clients.", vec(1.0)
+    )
+    llm = RecordedLlm([reply(pn(NEW)), rec(("duplicate", 1, ""))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.98)}))
+    assert len(out.plan.notes) == 1
+    assert [(k.kind.value, k.target) for k in out.plan.links] == [("related", old)]
+
+
+def test_a_model_duplicate_that_passes_the_guard_drops_the_note():
+    g = FakeGraph()
+    seed(g, OLDER, vec(1.0))
+    llm = RecordedLlm([reply(pn(NEW)), rec(("duplicate", 1, ""))])
+    out = go(job(), llm, g, emb=Mapped({NEW: vec(0.8)}))
+    assert out.plan.notes == () and out.plan.links == ()
+
+
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        (None, Retry("llm")),
+        ({"decisions": "x"}, Retry("invalid")),
+        (PermissionError(), Disabled("host_refused")),
+    ],
+)
+def test_reconcile_failures(second, expected):
+    g = FakeGraph()
+    seed(g, OLDER, vec(1.0))
+    llm = RecordedLlm([reply(pn(NEW)), second])
+    assert go(job(), llm, g, emb=Mapped({NEW: vec(0.8)})) == expected
+
+
+def test_the_extraction_call_being_refused_disables():
+    assert go(job(), RecordedLlm([PermissionError()])) == Disabled("host_refused")
+
+
+def test_a_paraphrase_in_a_later_window_leaves_one_note():
+    g = FakeGraph()
+    emb = Mapped({NEW: vec(1.0), OLDER: vec(0.97)})
+    first = go(job(), RecordedLlm([reply(pn(NEW))]), g, emb=emb)
+    assert g.commit(first.plan)
+    later = tuple(
+        Turn(t.index, t.role, t.text, f"m{t.index}", t.untrusted) for t in turns()
+    )
+    second = go(job(later), RecordedLlm([reply(pn(OLDER))]), g, emb=emb)
+    assert second.plan.notes == () and g.commit(second.plan)
+    assert len(g.notes) == 1
+
+
+def test_links_only_join_notes_created_in_this_plan():
+    g = FakeGraph()
+    seed(g, OLDER, vec(1.0))
+    links = [{"from_note": 0, "to_note": 1, "kind": "related"}]
+    other = pn("An unrelated second fact about the project.")
+    out = go(
+        job(),
+        RecordedLlm([reply(pn(NEW), other, links=links)]),
+        g,
+        emb=Mapped({NEW: vec(0.98)}),
+    )
+    assert len(out.plan.notes) == 1 and out.plan.links == ()
