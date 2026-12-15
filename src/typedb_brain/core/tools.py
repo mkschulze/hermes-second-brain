@@ -43,14 +43,20 @@ def parse_short_id(value: object) -> str | None:
 
 
 def names_decision(reply: str, short: str, *, accept: bool) -> bool:
-    """True when the user's reply names `#<short>` and carries no keyword for the opposite decision (D-04).
+    """True when the user's reply names `#<short>`, says the requested decision and not the opposite (D-04).
 
-    Chat approval is the user's own words naming the candidate: a later unrelated turn is not intent.
+    Chat approval is the user's own words: a reply that only names the id (a question, a bare "#id")
+    authorises nothing, and neither does a later unrelated turn.
     """
     named = re.search(rf"#{re.escape(short)}(?![0-9a-f])", reply, re.IGNORECASE)
-    return named is not None and not (
-        _REJECT_WORDS if accept else _ACCEPT_WORDS
-    ).search(reply)
+    want, other = (
+        (_ACCEPT_WORDS, _REJECT_WORDS) if accept else (_REJECT_WORDS, _ACCEPT_WORDS)
+    )
+    return (
+        named is not None
+        and want.search(reply) is not None
+        and other.search(reply) is None
+    )
 
 
 def is_masked(text: str) -> bool:

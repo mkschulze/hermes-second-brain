@@ -139,6 +139,12 @@ def test_supported_by(text, turns, expected):
         ("no", False, False),  # reject needs the id too
         ("#1a2b3c4d ok, reject", False, False),
         ("1a2b3c4d accept", True, False),  # the # is part of naming it
+        # naming the id is not enough: the requested decision must be said too
+        ("#1a2b3c4d", True, False),
+        ("#1a2b3c4d", False, False),
+        ("what is #1a2b3c4d about?", True, False),
+        ("what is #1a2b3c4d about?", False, False),
+        ("#1a2b3c4d annehmen", False, False),
     ],
 )
 def test_names_decision(reply, accept, expected):
@@ -425,6 +431,20 @@ def test_an_accept_after_an_unrelated_user_message_is_refused(make):
     h.manager.on_turn_start(3, f"{ida} annehmen")  # the user names it: now it works
     assert call(h, "memory_review_accept", id=ida)["decision"] == "accepted"
     wait_for(lambda: nid in h.fake.graph.decisions, "the review")
+
+
+def test_a_reply_that_only_names_the_id_decides_nothing(make):
+    h = make()
+    (nid, ida), _ = candidates(h)
+    h.manager.on_turn_start(1, "list")
+    call(h, "memory_review_list")
+    h.manager.on_turn_start(2, f"what is {ida} about?")  # a question, not a decision
+    assert "reply naming the id" in call(h, "memory_review_accept", id=ida)["error"]
+    assert "reply naming the id" in call(h, "memory_review_reject", id=ida)["error"]
+    h.manager.on_turn_start(3, ida)  # a bare id
+    assert "reply naming the id" in call(h, "memory_review_reject", id=ida)["error"]
+    time.sleep(0.05)
+    assert nid not in h.fake.graph.decisions and not commits(h)
 
 
 def test_a_reply_that_names_the_other_decision_does_not_decide(make):
