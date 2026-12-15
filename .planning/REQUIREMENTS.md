@@ -32,7 +32,7 @@
 - [x] **STOR-04**: Notes own a vector `embedding` with an HNSW cosine index; the embedding model id, dimension and prefix config are stored in `brain_meta`, and recall refuses to run on mismatch
 - [x] **STOR-05**: Notes may carry `external_ref` IDs pointing to entities in external systems (e.g. the tax knowledge graph); refs are never dereferenced automatically
 - [x] **STOR-06**: Schema changes run through a versioned migration runner (`brain migrate`); the plugin checks `schema_version` and stays inert on mismatch
-- [ ] **STOR-07**: User can retract a note: content and vector are redacted, node, links and history stay, note leaves recall
+- [x] **STOR-07**: User can retract a note: content and vector are redacted, node, links and history stay, note leaves recall
 - [ ] **STOR-08**: User can run `brain purge` for a secret/PII incident — the single documented exception to never-delete, covering exports and backups
 
 ### Recall
@@ -56,18 +56,18 @@
 
 ### Extraction
 
-- [ ] **EXTR-01**: At `on_pre_compress` and `on_session_end`, turns are secret-filtered and spooled to disk, then extracted off-thread into notes, concepts and links
-- [ ] **EXTR-02**: The same messages are never extracted twice (per-session watermark, idempotent keys); a second pass leaves the note count unchanged
+- [x] **EXTR-01**: At `on_pre_compress` and `on_session_end`, turns are secret-filtered and spooled to disk, then extracted off-thread into notes, concepts and links
+- [x] **EXTR-02**: The same messages are never extracted twice (per-session watermark, idempotent keys); a second pass leaves the note count unchanged
 - [x] **EXTR-03**: Before writing, a new note is checked against existing ones: exact match → no-op, near-duplicate → link, contradiction → supersession, otherwise add (no delete/update)
-- [ ] **EXTR-04**: Extraction model is configurable, default `claude-sonnet-5-5`; prompt and output schema are versioned; refusals and truncation keep the episode pending for retry
-- [ ] **EXTR-05**: Writes to Hermes' built-in MEMORY.md are mirrored into the graph (removals as retractions)
+- [x] **EXTR-04**: Extraction model is configurable, default `claude-sonnet-5-5`; prompt and output schema are versioned; refusals and truncation keep the episode pending for retry
+- [x] **EXTR-05**: Writes to Hermes' built-in MEMORY.md are mirrored into the graph (removals as retractions)
 
 ### Review
 
 - [ ] **REVW-01**: New `user_preference` and `architectural_rule` notes start as candidates and are not recalled until accepted; `project_fact` and `learned_workflow` go live at once
 - [ ] **REVW-02**: User can list, accept and reject candidates in chat via agent tools
-- [ ] **REVW-03**: User can list, accept and reject candidates via `brain review` on the CLI (same backend); every decision is recorded with who and when
-- [ ] **REVW-04**: User can list, show, edit (as supersede) and retract notes via the CLI, and see the pending count in `brain status`
+- [x] **REVW-03**: User can list, accept and reject candidates via `brain review` on the CLI (same backend); every decision is recorded with who and when
+- [x] **REVW-04**: User can list, show, edit (as supersede) and retract notes via the CLI, and see the pending count in `brain status`
 
 ### Eval & Release
 
@@ -132,7 +132,7 @@
 | STOR-04 | Phase 2 | Complete |
 | STOR-05 | Phase 2 | Complete |
 | STOR-06 | Phase 2 | Complete |
-| STOR-07 | Phase 5 | Pending |
+| STOR-07 | Phase 5 | Complete |
 | STOR-08 | Phase 6 | Pending |
 | RECL-01 | Phase 4 | Complete |
 | RECL-02 | Phase 3 | Complete |
@@ -147,15 +147,15 @@
 | PLUG-04 | Phase 4 | Complete |
 | PLUG-05 | Phase 4 | Complete |
 | PLUG-06 | Phase 5 | Pending |
-| EXTR-01 | Phase 5 | Pending |
-| EXTR-02 | Phase 5 | Pending |
+| EXTR-01 | Phase 5 | Complete |
+| EXTR-02 | Phase 5 | Complete |
 | EXTR-03 | Phase 5 | Complete |
-| EXTR-04 | Phase 5 | Pending |
-| EXTR-05 | Phase 5 | Pending |
+| EXTR-04 | Phase 5 | Complete |
+| EXTR-05 | Phase 5 | Complete |
 | REVW-01 | Phase 5 | Pending |
 | REVW-02 | Phase 5 | Pending |
-| REVW-03 | Phase 5 | Pending |
-| REVW-04 | Phase 5 | Pending |
+| REVW-03 | Phase 5 | Complete |
+| REVW-04 | Phase 5 | Complete |
 | EVAL-01 | Phase 3 | Complete |
 | EVAL-02 | Phase 3 | Complete |
 | EVAL-03 | Phase 6 | Pending |
