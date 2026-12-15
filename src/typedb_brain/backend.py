@@ -19,8 +19,11 @@ from .infra.settings import Settings, connect
 log = logging.getLogger(__name__)
 
 # A hung server costs one attempt at most this long to a new connection and about twice that to a
-# call on an open one (driver-facts F23); the provider's own deadline and breaker bound the turn.
-RECALL_TIMEOUT_MS = 2000
+# call on an open one (driver-facts F23). The read Backend (recall, warm-up) must fail inside the
+# provider's 1.5 s recall deadline, so twice its timeout stays below that (WR-04); the write Backend
+# only serves the background writer and may wait longer.
+RECALL_TIMEOUT_MS = 650
+WRITE_TIMEOUT_MS = 5000
 
 
 def _close(driver) -> None:

@@ -12,12 +12,14 @@ from pathlib import Path
 from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_thread
 
 from .adapters.typedb.errors import (
+    BrainError,
     EmbeddingMismatch,
     ProjectMissing,
+    ReadFailed,
     SchemaMismatch,
     error_code,
 )
-from .backend import Backend
+from .backend import RECALL_TIMEOUT_MS, WRITE_TIMEOUT_MS, Backend
 from .core.breaker import Breaker
 from .core.identifiers import parse_id
 from .core.project import PRODUCTION_NAMING, NamePolicy, parse_slug
@@ -97,8 +99,11 @@ class TypeDBBrainProvider(MemoryProvider):
         self._deadline_s = deadline_s
         self._cooloff_s = cooloff_s
         self._breaker = Breaker(cooloff_s=cooloff_s)
-        self._backend = None
+        # one Backend (one driver) per role, so a failure in one role never closes the other's connection:
+        # "read" is shared by recall and warm-up, "write" belongs to the writer thread (CR-01)
+        self._backends: dict[str, Backend] = {}
         self._backend_lock = threading.Lock()
+        self._closed = False
         self._embedder = None
         # held while a recall thread runs; a Lock's non-blocking acquire is an atomic test-and-set
         self._inflight = threading.Lock()
@@ -198,28 +203,33 @@ class TypeDBBrainProvider(MemoryProvider):
 
     # -- Backend lifecycle ---------------------------------------------------------------------
 
-    def _get_backend(self):
+    def _get_backend(self, role: str):
         with self._backend_lock:
-            backend = self._backend
+            if self._closed:
+                raise ReadFailed("CLOSED")  # never reopen after shutdown (WR-01)
+            backend = self._backends.get(role)
         if backend is not None:
             return backend
+        timeout = RECALL_TIMEOUT_MS if role == "read" else WRITE_TIMEOUT_MS
         opened = self._open_backend(
-            self._settings, self._naming, self._slug
+            self._settings, self._naming, self._slug, timeout_ms=timeout
         )  # network: no lock held
         with self._backend_lock:
-            if self._backend is None:
-                self._backend = opened
-                return opened
-            winner = self._backend
-        opened.close()  # lost the race
+            winner = None if self._closed else self._backends.setdefault(role, opened)
+        if winner is opened:
+            return opened
+        opened.close()  # lost the race, or shutdown ran while it opened
+        if winner is None:
+            raise ReadFailed("CLOSED")
         return winner
 
-    def _drop_backend(self, backend) -> None:
+    def _drop_backend(self, role: str, backend) -> None:
+        """Discard this role's Backend, if it is still the current one; the other role is untouched."""
         if backend is None:
             return
         with self._backend_lock:
-            if self._backend is backend:
-                self._backend = None
+            if self._backends.get(role) is backend:
+                del self._backends[role]
         backend.close()
 
     # -- failures and notices ------------------------------------------------------------------
@@ -236,9 +246,12 @@ class TypeDBBrainProvider(MemoryProvider):
         except Exception as e:  # noqa: BLE001 - a broken UI callback must not break recall
             log.warning("notice callback failed code=%s", error_code(e))
 
-    def _backend_error(self, code: str, kind: type, backend) -> None:
-        """Shared by the recall and warm-up threads: discard the Backend, log the code, tell the user once."""
-        self._drop_backend(backend)
+    def _backend_error(
+        self, code: str, kind: type, role: str, backend, *, drop: bool = True
+    ) -> None:
+        """Discard this role's Backend (unless the failure is not TypeDB's), log the code, tell the user once."""
+        if drop:
+            self._drop_backend(role, backend)
         log.warning("typedb_brain backend error code=%s", code)
         if issubclass(kind, ProjectMissing):
             self._post_notice(
@@ -281,7 +294,7 @@ class TypeDBBrainProvider(MemoryProvider):
         try:
             from .adapters.embedder import default_model_dir
 
-            backend = self._get_backend()
+            backend = self._get_backend("read")
             model_dir = (
                 Path(self._model_dir) if self._model_dir else default_model_dir()
             )
@@ -316,7 +329,10 @@ class TypeDBBrainProvider(MemoryProvider):
             elif downloaded:
                 self._count_failure(RuntimeError)
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
-            self._backend_error(error_code(e), type(e), backend)
+            # a model-load failure says nothing about TypeDB: keep the healthy connection (CR-01)
+            self._backend_error(
+                error_code(e), type(e), "read", backend, drop=isinstance(e, BrainError)
+            )
             self._count_failure(type(e))
 
     # -- recall --------------------------------------------------------------------------------
@@ -357,11 +373,18 @@ class TypeDBBrainProvider(MemoryProvider):
         def run() -> None:
             backend = None
             try:
-                backend = self._get_backend()
+                backend = self._get_backend("read")
                 box["result"] = backend.recall(self._embedder, request)
             except Exception as e:  # noqa: BLE001 - absorbed; an abandoned thread still drops its Backend
                 box["kind"] = type(e)
-                self._backend_error(error_code(e), type(e), backend)
+                # a ValueError is the caller's input (Backend.recall re-raises it): the connection is fine
+                self._backend_error(
+                    error_code(e),
+                    type(e),
+                    "read",
+                    backend,
+                    drop=not isinstance(e, ValueError),
+                )
             finally:
                 self._inflight.release()
 
@@ -481,7 +504,7 @@ class TypeDBBrainProvider(MemoryProvider):
             while True:
                 backend = None
                 try:
-                    backend = self._get_backend()
+                    backend = self._get_backend("write")
                     backend.add_episode(eid, sid, text, recorded_at=recorded_at)
                     break
                 except (
@@ -492,7 +515,7 @@ class TypeDBBrainProvider(MemoryProvider):
                     self.dropped += 1
                     break
                 except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
-                    self._backend_error(error_code(e), type(e), backend)
+                    self._backend_error(error_code(e), type(e), "write", backend)
                     if self._stop.is_set() or self._stop.wait(self._cooloff_s):
                         return  # the turn stays counted as unstored
             self._queue.task_done()
@@ -509,8 +532,10 @@ class TypeDBBrainProvider(MemoryProvider):
         if self._writer is not None:
             self._writer.join(timeout=2.0)
         with self._backend_lock:
-            backend, self._backend = self._backend, None
-        if backend is not None:
+            self._closed = True
+            backends = list(self._backends.values())
+            self._backends.clear()
+        for backend in backends:
             backend.close()
         # the sentinel is done only once every turn before it is, so a pending one means turns remain
         unstored = max(0, self._queue.unfinished_tasks - sentinel)

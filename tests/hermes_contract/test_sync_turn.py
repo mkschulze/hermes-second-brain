@@ -161,7 +161,10 @@ def test_a_turn_survives_a_store_outage_and_is_stored_once(make):
     assert len(stored(h)) == 1
     time.sleep(0.15)
     assert len(h.fake.episodes) == 1
-    assert (h.factory.opens, h.fake.closed) == (3, 2)
+    assert (h.factory.opens, h.fake.closed) == (
+        4,
+        2,
+    )  # read + write, then two write reopens
 
 
 def test_a_malformed_turn_is_dropped_and_the_next_is_stored(make):

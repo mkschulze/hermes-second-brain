@@ -5,6 +5,7 @@ import time
 from datetime import UTC, datetime
 
 from typedb_brain.adapters.typedb.errors import ReadFailed
+from typedb_brain.backend import RECALL_TIMEOUT_MS
 from typedb_brain.core.project import EmbeddingConfig
 from typedb_brain.core.recall import RecalledNote, RecallResult
 
@@ -89,25 +90,65 @@ class FakeBackend:
         self.episodes.append((episode_id, session_id, str(transcript), recorded_at))
         return True
 
+    def handle(self, timeout_ms=None) -> "FakeHandle":
+        return FakeHandle(self, timeout_ms)
+
+
+class FakeHandle:
+    """One open() of the FakeBackend, like one driver connection: its own close(), and no call works
+    on it once it is closed, nor completes if it was closed while the call was in flight (CR-01)."""
+
+    def __init__(self, owner: FakeBackend, timeout_ms) -> None:
+        self.owner = owner
+        self.embedding = owner.embedding
+        self.timeout_ms = timeout_ms
+        self.is_closed = False
+
+    @property
+    def role(self) -> str:
+        return "read" if self.timeout_ms == RECALL_TIMEOUT_MS else "write"
+
+    def _guard(self) -> None:
+        if self.is_closed:
+            raise ReadFailed("CLOSED")
+
+    def recall(self, embedder, request):
+        self._guard()
+        out = self.owner.recall(embedder, request)
+        self._guard()
+        return out
+
+    def add_episode(self, episode_id, session_id, transcript, *, recorded_at):
+        self._guard()
+        out = self.owner.add_episode(
+            episode_id, session_id, transcript, recorded_at=recorded_at
+        )
+        self._guard()
+        return out
+
     def close(self) -> None:
-        self.closed += 1
+        self.is_closed = True
+        self.owner.closed += 1
 
 
 class backend_factory:
-    """An open_backend-compatible callable: counts opens, records the opening thread, raises open_exc."""
+    """An open_backend-compatible callable: counts opens, records the opening thread and each handle,
+    raises open_exc. Every open returns a fresh FakeHandle on the one FakeBackend."""
 
     def __init__(self, backend: FakeBackend) -> None:
         self.backend = backend
         self.opens = 0
         self.threads: list[str] = []
+        self.handles: list[FakeHandle] = []
         self.open_exc: BaseException | None = None
 
-    def __call__(self, settings, naming, slug):
+    def __call__(self, settings, naming, slug, *, timeout_ms=None):
         self.opens += 1
         self.threads.append(threading.current_thread().name)
         if self.open_exc is not None:
             raise self.open_exc
-        return self.backend
+        self.handles.append(self.backend.handle(timeout_ms))
+        return self.handles[-1]
 
 
 def fetch_stub(events, *, on_fetch=None, exc=None, block=None):

@@ -229,7 +229,8 @@ def test_every_recall_failure_is_absorbed(make, caplog, exc):
     h.fake.exc = exc
     assert h.manager.prefetch_all(QUERY, session_id="s1") == ""
     assert h.provider.recall_status() is None
-    assert h.fake.closed >= 1  # the Backend is discarded
+    # the Backend is discarded, except for the caller's own bad input (ValueError)
+    assert (h.fake.closed >= 1) is not isinstance(exc, ValueError)
     assert "QUERYMARK" not in caplog.text and "MSGMARK" not in caplog.text
     config_error = isinstance(exc, (ProjectMissing, SchemaMismatch, EmbeddingMismatch))
     assert h.provider._breaker.is_open is config_error
@@ -239,7 +240,8 @@ def test_every_recall_failure_is_absorbed(make, caplog, exc):
     else:
         opens = h.factory.opens
         assert h.manager.prefetch_all(QUERY, session_id="s1") == ""
-        assert h.factory.opens == opens + 1  # reconnected on the next attempt
+        # reconnected on the next attempt, unless the connection was never dropped
+        assert h.factory.opens == opens + (0 if isinstance(exc, ValueError) else 1)
         assert h.provider._breaker.is_open
 
 
