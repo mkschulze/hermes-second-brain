@@ -17,6 +17,7 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - ✓ Safety kernel: secret filter (one `CleanText` choke point, fail closed), bound values, allow-listed identifiers; one database per project via `brain init`; schema v1 with versioned migrations; bitemporal history; export/restore (native + JSONL) with RC-bump runbook — Phase 2
 - ✓ Recall engine over fixtures: vector (exact two-stage S1) + concept + 1-2 hop expansion, RRF and recency/staleness/link factors, absolute floor, budget, trace; policy as schema functions (migration 0002); local fastembed default (google/embeddinggemma-300m), hosted providers refused until an adapter exists; `brain recall --trace`; eval harness with 112-query dev set, cross-project canary (0 leaks), sealed 80-query heldout (never run); dev baseline hit@5 0.8163, heldout target 0.7163 — Phase 3
 - ✓ Hermes plugin read path: `src/typedb_brain/` is the plugin directory (install by 40-char SHA, verified on v1.0.2 and loads on v1.0.3 without reinstall); `prefetch` with own 1.5 s deadline, in-flight guard and circuit breaker renders an inert fenced block inside `<memory-context>`; `sync_turn` fence-strips and secret-filters (rolling tail) and a primary-only background writer stores episodes (one Backend per role, capped exponential retry, outage codes never drop a turn); cron recalls only, subagent suppressed by the host; memory off without `memory.project`; background model download for primary only — Phase 4
+- ✓ Extraction & review: `on_pre_compress`/`on_session_end`/periodic windows spool a filtered window and an extract thread calls the host LLM (`PluginLlm`, auxiliary task `typedb_brain_extraction`, default claude-sonnet-5-5, versioned prompt/schema `extract_v1`); code-gated reconcile (exact hash, T_dup 0.97/T_rel 0.50, token guard, supersede gates, cap 3) with migration 0003 batch markers so a second pass adds nothing; SAFE-04 steering gate (word-bounded backed user quote, polarity) caps tool/assistant evidence to facts; steering notes are candidates until accepted in chat (reply naming `#short`) or `brain review`; `memory_recall/link/remember` with intent guards; MEMORY.md mirror (remove = soft retraction); `brain notes list/show/edit/retract`, `brain status` — Phase 5
 
 ### Active
 
@@ -33,20 +34,12 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
 
 **Plugin (Hermes MemoryProvider)**
-- [ ] `on_pre_compress` / `on_session_end`: LLM extraction of notes, concepts, links, with dedup before writing (exact normalised match, then near-match → link to existing note)
-- [ ] `on_memory_write`: mirror built-in MEMORY.md writes into the graph
-- [ ] Agent tools: `memory_recall(query)`, `memory_link(a, b, kind)`, review tools for candidates
 - [ ] Degrades gracefully: TypeDB down → no recall, no crash, no blocked turn
 
 **Review step (hybrid by category)**
-- [ ] `user_preference` and `architectural_rule` notes start as candidates; recall ignores them until the user accepts
-- [ ] `project_fact` and `learned_workflow` go live immediately
-- [ ] Review possible both in chat (agent tools) and via CLI (e.g. `brain review`), same backend; acceptance recorded (who, when)
 
 **Embeddings & extraction**
 - [ ] Embedding provider configurable; default is a local model (text stays on the machine); hosted API opt-in
-- [ ] Extraction model configurable; default Sonnet 5.5
-- [ ] Extraction prompt and output schema versioned
 
 **Safety**
 - [ ] Secrets never reach TypeDB (or a hosted embedding API): filtered in `sync_turn` before any write, with a test
@@ -101,9 +94,9 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | MemoryProvider plugin, not MCP | Lifecycle hooks give automatic recall/persist; MCP only gives optional tools | — Pending |
 | Use TypeDB 3.16 RC vectors in v1, hybrid recall | Native HNSW cosine search removes need for an embedding sidecar; graph expansion adds context | — Pending |
 | Embedding provider configurable, local default | Privacy by default; quality upgrade available | — Pending |
-| Review step hybrid by category | `user_preference`/`architectural_rule` steer behaviour strongly → need approval; facts/workflows useful at once | — Pending |
-| Review via chat tools and CLI | Same backend, two front ends | — Pending |
-| Extraction model configurable, Sonnet 5.5 default | Cheaper; review step and supersedes catch mistakes | — Pending |
+| Review step hybrid by category | `user_preference`/`architectural_rule` steer behaviour strongly → need approval; facts/workflows useful at once | ✓ Phase 5 (assistant-only workflows marked unverified) |
+| Review via chat tools and CLI | Same backend, two front ends | ✓ Phase 5 (`ReviewService`; chat needs a reply naming `#short`; CLI interactive loop) |
+| Extraction model configurable, Sonnet 5.5 default | Cheaper; review step and supersedes catch mistakes | ✓ Phase 5 via Hermes host LLM (auxiliary task, OAuth works, no plugin key, no new dependency) |
 | Strict DB per project, incl. preferences | No cross-project leakage | — Pending |
 | Explicit `memory.project` key, fail closed | Wrong-project routing would leak; cwd and profile names are unreliable | — Pending |
 | Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | — Pending |
@@ -125,6 +118,8 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 | Heldout target = dev baseline hit@5 point estimate minus 10 points | User decision in Phase 3 discuss | ✓ `eval/target.toml` 0.7163 (re-checked after WR-01 re-baseline) |
 | Heldout sealed as out-of-tree plaintext + in-repo manifest hash; Phase 3 has no heldout run path | Avoids a passphrase prompt; guards accidental reads, not an adversary | ✓ Phase 3 (Claude's discretion) |
 | A stopped TypeDB may cost one recall-deadline stall (~1.5 s) per breaker cool-off window | Driver on a dead open connection waits request timeout + ~2 s, so the deadline fires first; no config fix | ✓ User decision 2026-12-15 (Phase 4, F-A; SC4/PLUG-03 amended) |
+| Extraction through Hermes' host LLM (`PluginLlm` + own auxiliary task), not a plugin-owned Anthropic key | Collector exposes no `ctx.llm`; spike proved the route on 750c82d; no dependency, OAuth works | ✓ User decision 2026-12-15 (Phase 5) |
+| `memory_remember` / chat approval count only with intent | Prompt injection must not create live steering notes | ✓ User decision 2026-12-15 (Phase 5; PLUG-06 amended) |
 | One TypeDB Backend per role (read 650 ms, write 5 s) | A shared driver let a timed-out recall close the writer's connection (review CR-01) | ✓ Phase 4 |
 | Recall policy as TypeDB schema functions, applied in a stage after the vector search | Same-stage policy flips the planner to the lossy ANN path | ✓ Phase 3 (S1 parity vs numpy at 4k notes) |
 | Supersession counts only if the newer note is approved (not candidate/rejected/retracted) | A chain a<-b<-c must hide a | ✓ Phase 3 (RECL-03 reworded) |
@@ -147,4 +142,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-15 after Phase 4*
+*Last updated: 2026-12-15 after Phase 5*

@@ -22,7 +22,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Safety Kernel & Schema v1** - Secret filter, bound parameters, per-project databases, versioned never-overwrite schema, export/restore (completed 2026-12-14)
 - [x] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target (completed 2026-12-15)
 - [x] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks (completed 2026-12-15)
-- [ ] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools
+- [x] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools (completed 2026-12-15)
 - [ ] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release
 
 ### Phase Details
@@ -161,7 +161,7 @@ Plans:
   3. New `user_preference` and `architectural_rule` notes are not recalled until the user accepts them. Review works in chat through agent review tools and on the CLI through `brain review`, on the same backend, and each decision records who made it and when. `project_fact` and `learned_workflow` notes are recalled at once.
   4. The agent can call `memory_recall`, `memory_link` and `memory_remember`. A note created with `memory_remember` is live without review. Writes to Hermes' built-in MEMORY.md appear in the graph, and removals there become retractions.
   5. User can list, show, edit (as a supersession) and retract notes via the CLI, and `brain status` shows the pending count. A retracted note has its content and vector redacted, keeps its node, links and history, and leaves recall.
-**Plans**: 10/10 plans executed
+**Plans**: 10/10 plans complete
 
 Plans:
 **Wave 1**
@@ -207,5 +207,5 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
-| 5. Extraction & Review | 10/10 | In Progress | - |
+| 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |

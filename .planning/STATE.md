@@ -2,20 +2,20 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 5
-current_phase_name: Extraction & Review
-status: executing
-stopped_at: Phase 4 complete, ready to plan Phase 05
-last_updated: "2026-12-15T19:53:09.720Z"
+current_phase: 6
+current_phase_name: Hardening & Release Gates
+status: planning
+stopped_at: Phase 5 complete, ready to plan Phase 6
+last_updated: "2026-12-15T21:55:52.266Z"
 last_activity: 2026-12-15
-last_activity_desc: Phase 4 complete, transitioned to Phase 05
-state_head: effe22407a105054ddb8549d2941de3c7308ec4b
+last_activity_desc: Phase 5 complete, transitioned to Phase 6
+state_head: 3d22fe84cd6fdb1d6bf6df7acc19872e979c830f
 progress:
   total_phases: 6
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 41
-  completed_plans: 31
-  percent: 67
+  completed_plans: 41
+  percent: 83
 ---
 
 # Project State
@@ -25,21 +25,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-13)
 
 **Core value:** Before every model call, Hermes gets the right prior knowledge for the current project. That knowledge is current and approved, never leaks from another project, and never contains a secret.
-**Current focus:** Phase 5 — Extraction & Review
+**Current focus:** Phase 6 — Hardening & Release Gates
 
 ## Current Position
 
-Phase: 5 (Extraction & Review) — READY TO EXECUTE
+Phase: 6 — Hardening & Release Gates
 Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-15 — Phase 4 complete, transitioned to Phase 05
+Status: Ready to plan
+Last activity: 2026-12-15 — Phase 5 complete, transitioned to Phase 6
 
-Progress: [███████░░░] 67%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 31
+- Total plans completed: 41
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -51,6 +51,7 @@ Progress: [███████░░░] 67%
 | 2 | 6 | - | - |
 | 3 | 13 | - | - |
 | 4 | 8 | - | - |
+| 5 | 10 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -89,14 +90,12 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 5]: Extractor input must go through `ensure_clean`/`SecretFilter` (embedder input done in Phase 3). Before the extractor writes concept names: fold before cleaning (`canon_concept()` before `SecretFilter.clean`; 03-SECURITY AR-04).
 - [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
-- [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
-- [Phase 5]: extraction from `messages` must drop `api_content` and strip fences first (Phase 4 research Pitfall 2).
-- [Phase 5]: Phase 5 touches the provider hooks: make `initialize()` idempotent / gate `sync_turn` on `_ctx == "primary"` (04-SECURITY follow-up 2, IN-06). Agent tools reuse the read Backend role; never share a Backend across roles (04-REVIEW CR-01).
 - [Phase 6]: Writer: a turn whose write always times out (`CXN39`) blocks the queue head (IN-09); e2e scratch `.env` kept by pytest basetemp retention (IN-05); real `hermes update` over an installed plugin and a real container-stop latency check (F-A accepted, SC4/PLUG-03 amended); re-run `scripts/hermes-install-rehearsal` at the release HEAD.
+- [Phase 6]: Phase 5 follow-ups (05-SECURITY.md): HNSW GC check after redacting retract; retention/replay for spool `failed/`; `is_masked` in pipeline `_clean`; `_ctx` recheck in extract path; sync_turn try/except; shutdown drain budget; oversized-turn LLM bound; rehearsal cleanup race. Real-model extraction/supersede precision watched in the daily-driver period.
+- [Deploy]: schema v3 — export, then `brain migrate <slug>` on every existing project database before using the Phase 5 plugin (memory stays off with a notice until then).
 
 ## Deferred Items
 
@@ -109,5 +108,5 @@ Items acknowledged and deferred at milestone close, most recent first:
 ## Session Continuity
 
 Last session: 2026-12-15T09:00:45.259Z
-Stopped at: Phase 4 complete, ready to plan Phase 05
+Stopped at: Phase 5 complete, ready to plan Phase 6
 Resume file: None
