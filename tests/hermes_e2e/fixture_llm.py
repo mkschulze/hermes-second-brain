@@ -8,7 +8,8 @@ REPLY = "FIXTURE REPLY"
 
 
 class FixtureLLM:
-    def __init__(self) -> None:
+    def __init__(self, structured=None) -> None:
+        """structured: an object (or a callable taking the request body) answered, as JSON, to every request with a response_format."""
         self.requests: list[dict] = []
         outer = self
 
@@ -24,6 +25,10 @@ class FixtureLLM:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 outer.requests.append(body)
                 usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                text = REPLY
+                if structured is not None and "response_format" in body:
+                    obj = structured(body) if callable(structured) else structured
+                    text = json.dumps(obj)
                 if body.get("stream"):
                     chunk = {
                         "id": "fixture",
@@ -33,7 +38,7 @@ class FixtureLLM:
                         "choices": [
                             {
                                 "index": 0,
-                                "delta": {"role": "assistant", "content": REPLY},
+                                "delta": {"role": "assistant", "content": text},
                                 "finish_reason": "stop",
                             }
                         ],
@@ -53,7 +58,7 @@ class FixtureLLM:
                     "choices": [
                         {
                             "index": 0,
-                            "message": {"role": "assistant", "content": REPLY},
+                            "message": {"role": "assistant", "content": text},
                             "finish_reason": "stop",
                         }
                     ],

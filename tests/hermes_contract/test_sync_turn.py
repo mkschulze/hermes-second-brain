@@ -356,3 +356,48 @@ def test_dropped_turns_are_logged_with_counts_only_and_noticed_once(make, caplog
     assert [n.key for n in h.notices if n.key == "typedb_brain.dropped"] == [
         "typedb_brain.dropped"
     ]
+
+
+def _threads(name):
+    return [t for t in threading.enumerate() if t.name == name]
+
+
+def test_a_second_initialize_keeps_one_writer_and_rebinds_the_session(make):
+    h = make(manager=False)
+    writer, before = h.provider._writer, len(_threads("typedb-brain-writer"))
+    h.provider.initialize("s2", **h.init_kwargs)
+    assert h.provider._writer is writer
+    assert len(_threads("typedb-brain-writer")) == before  # earlier tests may leak one
+    h.provider.sync_turn("u", "a")
+    assert stored(h)[0][1] == "s2"
+
+
+def test_a_re_initialize_with_cron_stops_writes(make):
+    h = make(manager=False)
+    h.provider.initialize("s2", **{**h.init_kwargs, "agent_context": "cron"})
+    h.provider.sync_turn("u", "a")
+    assert h.provider._queue.empty() and h.fake.episodes == []
+
+
+def test_a_re_initialize_from_cron_to_primary_starts_one_writer(make):
+    h = make(manager=False, ctx="cron")
+    assert h.provider._writer is None
+    before = len(_threads("typedb-brain-writer"))
+    h.provider.initialize("s2", **{**h.init_kwargs, "agent_context": "primary"})
+    h.provider.initialize("s3", **{**h.init_kwargs, "agent_context": "primary"})
+    assert len(_threads("typedb-brain-writer")) == before + 1
+    h.provider.sync_turn("u", "a")
+    assert stored(h)[0][1] == "s3"
+
+
+def test_a_second_initialize_never_starts_a_second_warmup_thread(make):
+    h = make(manager=False, initialize=False)
+    release = threading.Event()
+    h.provider._warm = lambda: release.wait(5)
+    try:
+        h.provider.initialize("s1", **h.init_kwargs)
+        h.provider.initialize("s2", **h.init_kwargs)
+        assert len(_threads("typedb-brain-warmup")) == 1
+    finally:
+        release.set()
+        join_warmup()

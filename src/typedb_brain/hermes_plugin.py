@@ -63,6 +63,12 @@ _DOWN_TEXT = (
 # a configuration problem, not an outage: the breaker opens at once (one retry per cool-off window)
 _PROJECT_ERRORS = (ProjectMissing, SchemaMismatch, EmbeddingMismatch)
 
+# the host auxiliary task extraction runs under (D-01); the user repoints it in auxiliary.<task>
+EXTRACTION_TASK = "typedb_brain_extraction"
+EXTRACTION_MODEL = "claude-sonnet-5-5"
+EXTRACTION_TITLE = "typedb_brain extraction"
+EXTRACTION_DESCRIPTION = "Turns finished conversation windows into memory notes for the typedb_brain memory plugin."
+
 
 def _default_make_embedder(config, model_dir: Path):
     # fastembed costs ~0.3 s to import: only ever inside a worker thread
@@ -78,6 +84,53 @@ def _default_fetch_model(model_id: str, cache_dir: Path) -> Path:
     return fetch_model(model_id, cache_dir)
 
 
+class _HostLlm:
+    """Structured completions through Hermes' host-owned PluginLlm: no key, no SDK, the user's own route (D-01)."""
+
+    def __init__(self, llm) -> None:
+        self._llm = llm
+
+    def complete(
+        self,
+        *,
+        instructions: str,
+        text: str,
+        schema: dict,
+        schema_name: str,
+        task: str = EXTRACTION_TASK,
+        timeout: float = 120.0,
+    ) -> tuple[dict, str] | None:
+        """(parsed object, model id), or None for any unusable reply: the job then stays pending (D-01).
+
+        PermissionError (the host trust gate refused the task) propagates so the caller can disable extraction.
+        """
+        try:
+            result = self._llm.complete_structured(
+                instructions=instructions,
+                input=[{"type": "text", "text": text}],
+                json_schema=schema,
+                schema_name=schema_name,
+                task=task,
+                purpose="typedb_brain extraction",
+                timeout=timeout,
+            )
+        except PermissionError:
+            raise
+        except Exception as e:  # noqa: BLE001 - transport, schema mismatch, refusal: all mean retry later
+            log.warning("typedb_brain extraction llm failed code=%s", error_code(e))
+            return None
+        return (
+            (result.parsed, result.model) if isinstance(result.parsed, dict) else None
+        )
+
+
+def _default_make_llm() -> _HostLlm:
+    # agent.plugin_llm imports on the thread that calls it, never at module import
+    from agent.plugin_llm import PluginLlm
+
+    return _HostLlm(PluginLlm(plugin_id="typedb_brain"))
+
+
 class TypeDBBrainProvider(MemoryProvider):
     """One instance per register(); all state is bound in initialize() and lives on self."""
 
@@ -88,6 +141,7 @@ class TypeDBBrainProvider(MemoryProvider):
         open_backend: Callable = Backend.open,
         make_embedder: Callable = _default_make_embedder,
         fetch_model: Callable = _default_fetch_model,
+        make_llm: Callable = _default_make_llm,
         deadline_s: float = 1.5,
         cooloff_s: float = 30.0,
         retry_max_s: float = 30.0,
@@ -105,6 +159,7 @@ class TypeDBBrainProvider(MemoryProvider):
         self._open_backend = open_backend
         self._make_embedder = make_embedder
         self._fetch_model = fetch_model
+        self._make_llm = make_llm
         self._fetched = (
             False  # one download attempt per instance (D-03: never a tight loop)
         )
@@ -207,7 +262,8 @@ class TypeDBBrainProvider(MemoryProvider):
             log.warning("typedb_brain disabled code=%s", error_code(e))
             self._disabled = True
             return
-        if self._ctx == "primary":  # D-12, R-4: only the exact string writes
+        # D-12, R-4: only the exact string writes; D-21: initialize may run again, never a second writer
+        if self._ctx == "primary" and not (self._writer and self._writer.is_alive()):
             try:
                 writer = spawn_context_thread(self._drain, name=_WRITER_NAME)
                 writer.start()
@@ -502,7 +558,13 @@ class TypeDBBrainProvider(MemoryProvider):
     ) -> None:
         # messages and turn_author are accepted and never read: api_content carries the previous recall
         # block and tool output is out of scope (D-11)
-        if self._closed or self._writer is None or self._filter is None:
+        # D-21: gated on the context bound by the latest initialize(), not on a writer from an earlier one
+        if (
+            self._closed
+            or self._ctx != "primary"
+            or self._writer is None
+            or self._filter is None
+        ):
             return
         u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
         if not u.strip() and not a.strip():
