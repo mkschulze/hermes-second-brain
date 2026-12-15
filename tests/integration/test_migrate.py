@@ -165,27 +165,51 @@ def test_init_leaves_a_fresh_database_at_the_code_version(
     assert read_meta(driver, name).schema_version == TEST_0002.version
 
 
-def test_v1_database_upgrades_to_v2_keeping_data(driver, fresh_slug, monkeypatch):
+def _create_at(driver, fresh_slug, monkeypatch, versions):
     real = load_migrations
     with (
         monkeypatch.context() as m
-    ):  # only the create step sees a package that ships migration 1
+    ):  # only the create step sees a package that ships the first migrations
         m.setattr(
-            queries, "load_migrations", lambda directory=None: real(directory)[:1]
+            queries,
+            "load_migrations",
+            lambda directory=None: real(directory)[:versions],
         )
-        name = create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+        return create_project_db(driver, TEST_NAMING, fresh_slug, TEST_EMBEDDING)
+
+
+def test_v1_database_upgrades_to_v3_keeping_data(driver, fresh_slug, monkeypatch):
+    name = _create_at(driver, fresh_slug, monkeypatch, 1)
     assert read_meta(driver, name).schema_version == 1
     db = populate(driver, name)
     before = counts(db)
     assert sum(before[k] for k in KINDS) == 20 and before["supersession"] == 5
-    assert migrate(driver, name) == [2]
+    assert migrate(driver, name) == [2, 3]
     assert counts(db) == before
-    assert read_meta(driver, name).schema_version == 2
+    assert read_meta(driver, name).schema_version == 3
     rows = db.read(
         "match $n isa note, has note_id $i; let $r in is_recallable($n); $r is $n; select $i;"
     )
     # project_fact and learned_workflow are the odd ids; the superseded n6 and n8 were candidates already
     assert {r["i"] for r in rows} == {f"n{i}" for i in range(1, 20, 2)}
+
+
+def test_v2_database_upgrades_to_v3_keeping_every_count(
+    driver, fresh_slug, monkeypatch
+):
+    name = _create_at(driver, fresh_slug, monkeypatch, 2)
+    assert read_meta(driver, name).schema_version == 2
+    db = populate(driver, name)
+    before = {
+        t: db.read(queries.count_query(t))[0]["total"] for t in queries.COUNTED_TYPES
+    }
+    assert migrate(driver, name) == [3]
+    assert read_meta(driver, name).schema_version == 3
+    after = {
+        t: db.read(queries.count_query(t))[0]["total"] for t in queries.COUNTED_TYPES
+    }
+    assert after == before
+    assert migrate(driver, name) == []
 
 
 def test_cli_migrate(settings, project_slug, fresh_slug, capsys):

@@ -89,11 +89,17 @@ _SOURCE_ID = {SourceKind.SESSION: "session_id", SourceKind.EPISODE: "episode_id"
 
 
 def insert_derivation(
-    source_kind: SourceKind, with_version: bool, with_model: bool
+    source_kind: SourceKind,
+    with_version: bool,
+    with_model: bool,
+    with_role: bool = False,
 ) -> str:
     kind = label(source_kind, SourceKind)
     given = "$i: string, $src: string"
     has = ""
+    if with_role:
+        given += ", $er: string"
+        has += ", has evidence_role == $er"
     if with_version:
         given += ", $ev: string"
         has += ", has extraction_version == $ev"
@@ -145,11 +151,52 @@ def insert_retraction_record(with_reason: bool) -> str:
     )
 
 
-# The only query that changes a note attribute (with SET_SCHEMA_VERSION on brain_meta).
+# The only queries that change a note attribute: last_used_at here, content and embedding on
+# retraction (STOR-07). SET_SCHEMA_VERSION and SET_BATCH_STATE update brain_meta and extraction_batch.
 TOUCH_LAST_USED = (
     "given $i: string, $t: datetime; "
     "match $n isa note, has note_id == $i; "
     "update $n has last_used_at == $t;"
+)
+RETRACT_CONTENT = (
+    "given $i: string, $p: string; "
+    "match $n isa note, has note_id == $i; "
+    "update $n has content == $p;"
+)
+# The attribute name is the one SCHEMA_EMBEDDING_ATTRIBUTES allows (pinned by test_structural).
+DROP_EMBEDDING = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i, has embedding $e; "
+    "delete has $e of $n;"
+)
+
+# --- extraction progress (migration 0003, R-1): one batch per job, state done only together with its notes ---
+
+INSERT_BATCH = (
+    "given $b: string, $s: string, $st: string, $at: integer, $ev: string, $ra: datetime; "
+    "match $x isa session, has session_id == $s; "
+    "not { $y isa extraction_batch, has batch_key == $b; }; "
+    "insert $y isa extraction_batch, has batch_key == $b, has extraction_state == $st, "
+    "has extraction_attempts == $at, has extraction_version == $ev, has recorded_at == $ra; "
+    "batch_session (session: $x, batch: $y);"
+)
+SET_BATCH_STATE = (
+    "given $b: string, $st: string, $at: integer; "
+    "match $x isa extraction_batch, has batch_key == $b; "
+    "update $x has extraction_state == $st; update $x has extraction_attempts == $at;"
+)
+ADD_BATCH_KEY = (
+    "given $b: string, $k: string; "
+    "match $x isa extraction_batch, has batch_key == $b; "
+    "not { $x has message_key == $k; }; "
+    "insert $x has message_key == $k;"
+)
+BATCH_EXISTS = (
+    "given $b: string; match $x isa extraction_batch, has batch_key == $b; select $x;"
+)
+BATCH_DONE = (
+    "given $b: string; "
+    'match $x isa extraction_batch, has batch_key == $b, has extraction_state "done"; select $x;'
 )
 
 

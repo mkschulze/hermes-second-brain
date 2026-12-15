@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from typedb_brain.core.identifiers import Decision, LinkKind, NoteKind, Origin
+from typedb_brain.core.identifiers import (
+    Decision,
+    EvidenceRole,
+    ExtractionState,
+    LinkKind,
+    NoteKind,
+    Origin,
+)
+from typedb_brain.core.project import SCHEMA_EMBEDDING_ATTRIBUTES
 
 _PKG = Path(__file__).resolve().parents[2] / "src" / "typedb_brain"
 _LIFECYCLE = Path("adapters/typedb/lifecycle.py")
@@ -56,7 +64,13 @@ _SCHEMA = _PKG / "adapters/typedb/schema/0001_initial.tql"
 _KEYWORD = re.compile(r"\b(match|insert|put|update|delete|define|redefine|fetch)\b")
 _TYPEQL_SHAPE = re.compile(r"\$[A-Za-z_]|\bisa\b")
 _MUTATION = re.compile(r"\b(update|delete)\b\s+(\$|has\b|links\b)")
-_ALLOWED_MUTATIONS = {"TOUCH_LAST_USED", "SET_SCHEMA_VERSION"}
+_ALLOWED_MUTATIONS = {
+    "TOUCH_LAST_USED",
+    "SET_SCHEMA_VERSION",
+    "SET_BATCH_STATE",
+    "RETRACT_CONTENT",
+    "DROP_EMBEDDING",
+}
 _NETWORK_MODULES = {"urllib", "http", "socket", "ssl", "httpx", "requests", "aiohttp"}
 _BROAD = {"Exception", "BaseException", "TypeDBDriverException"}
 _SAFE_USES = {"error_code", "type", "isinstance"}
@@ -122,7 +136,7 @@ def test_typeql_text_lives_only_in_queries_py():
     )
 
 
-def test_only_touch_and_schema_version_mutate():
+def test_only_allowed_queries_mutate():
     allowed = set()
     for rel, tree in _trees():
         if rel == _QUERIES:
@@ -145,6 +159,12 @@ def test_only_touch_and_schema_version_mutate():
                     offenders.append(f"{rel}:{node.lineno}")
     assert offenders == []
     assert seen == len(_ALLOWED_MUTATIONS)
+
+
+def test_the_dropped_embedding_attribute_is_the_one_the_schema_defines():
+    queries_text = (_PKG / _QUERIES).read_text()
+    assert SCHEMA_EMBEDDING_ATTRIBUTES == {"embedding"}
+    assert "delete has $e of $n" in queries_text and "has embedding $e" in queries_text
 
 
 @pytest.mark.parametrize(
@@ -251,12 +271,43 @@ def test_schema_enums_match_the_allow_lists():
 
     assert values("origin") == {o.value for o in Origin}
     assert values("decision") == {d.value for d in Decision}
+    extraction = (_PKG / "adapters/typedb/schema/0003_extraction.tql").read_text()
+
+    def extraction_values(attribute):
+        m = re.search(
+            rf"attribute {attribute},\s+value string @values\(([^)]*)\)", extraction
+        )
+        return set(re.findall(r'"([^"]+)"', m[1]))
+
+    assert extraction_values("evidence_role") == {e.value for e in EvidenceRole}
+    assert extraction_values("extraction_state") == {e.value for e in ExtractionState}
     assert set(re.findall(r"entity (\w+)\s+sub note;", schema)) == {
         k.value for k in NoteKind
     }
     assert set(re.findall(r"relation (\w+)\s+sub note_link", schema)) == {
         k.value for k in LinkKind
     } | {"supersession"}
+
+
+def test_extraction_migration_is_additive():
+    text = (_PKG / "adapters/typedb/schema/0003_extraction.tql").read_text()
+    code = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "__EMBEDDING_DIM__" not in code
+    assert not re.search(r"\b(undefine|redefine)\b", code)
+    declared = re.findall(
+        r"^\s*(?:attribute|entity|relation)\s+(\w+)", code, re.MULTILINE
+    )
+    assert declared == [
+        "batch_key",
+        "extraction_state",
+        "extraction_attempts",
+        "message_key",
+        "evidence_role",
+        "extraction_batch",
+        "batch_session",
+    ]
 
 
 def test_policy_migration_defines_only_functions():

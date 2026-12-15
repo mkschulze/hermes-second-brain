@@ -16,8 +16,11 @@ from typing import Any
 
 from typedb.driver import TransactionType, TypeDBDriverException
 
+from ...core.extraction_model import CommitPlan
 from ...core.identifiers import (
     Decision,
+    EvidenceRole,
+    ExtractionState,
     LinkKind,
     NoteKind,
     Origin,
@@ -72,6 +75,12 @@ def run_write(
     raise AssertionError("attempts must be at least 1")
 
 
+def _attempts(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError("attempts must be a non-negative int")
+    return value
+
+
 def _utc(value: object) -> UtcDatetime:
     if not isinstance(value, dtm.datetime):
         raise TypeError("expected a datetime")
@@ -103,6 +112,105 @@ def _canon(text: CleanText) -> str:
     return canon
 
 
+RETRACTED_CONTENT = "[retracted]"
+
+
+def _note_stmt(
+    cfg, note_id, kind, text, valid_from, origin, embedding, external_refs, ra
+) -> tuple[str, dict]:
+    """Validated query and row of one note insert; add_note and commit share it."""
+    note_id = parse_id(note_id)
+    origin_label = label(origin, Origin)
+    vf = _utc(valid_from)
+    vec = None if embedding is None else _vector(embedding, cfg.dim)
+    if isinstance(external_refs, str):
+        raise TypeError("external_refs must be a sequence of strings")
+    refs = sorted({parse_external_ref(r) for r in external_refs})
+    query = queries.insert_note(kind, None if vec is None else cfg, len(refs))
+    row = {
+        "i": note_id,
+        "c": str(text),
+        "h": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "vf": vf,
+        "ra": ra,
+        "o": origin_label,
+    }
+    if vec is not None:
+        row["v"] = vec
+    row.update({f"r{k}": r for k, r in enumerate(refs)})
+    return query, row
+
+
+def _mention_work(q: Query, note_id: str, name: str) -> int:
+    """The mention rows written (0 for a replay or an absent note); the concept is created on the way."""
+    if not q(queries.NOTE_EXISTS, [{"i": note_id}]):
+        return 0
+    q(queries.PUT_CONCEPT, [{"n": name}])
+    row = [{"i": note_id, "n": name}]
+    return 0 if q(queries.MENTION_EXISTS, row) else q(queries.PUT_MENTION, row)
+
+
+def _pair_stmt(a, b, origin, ra) -> dict:
+    a, b = parse_id(a), parse_id(b)
+    if a == b:
+        raise ValueError("a note cannot link to itself")
+    return {"a": a, "b": b, "ra": ra, "o": label(origin, Origin)}
+
+
+def _derivation_stmt(
+    note_id, source_kind, source_id, evidence_role, extraction_version, model_id
+) -> tuple[str, dict]:
+    query = queries.insert_derivation(
+        source_kind,
+        extraction_version is not None,
+        model_id is not None,
+        evidence_role is not None,
+    )
+    row = {"i": parse_id(note_id), "src": parse_id(source_id)}
+    if evidence_role is not None:
+        row["er"] = label(evidence_role, EvidenceRole)
+    if extraction_version is not None:
+        row["ev"] = parse_id(extraction_version)
+    if model_id is not None:
+        row["mi"] = parse_id(model_id)
+    return query, row
+
+
+def _review_stmt(note_id, decision, decided_by, decided_at) -> dict:
+    return {
+        "i": parse_id(note_id),
+        "d": label(decision, Decision),
+        "da": decided_at,
+        "by": parse_id(decided_by),
+    }
+
+
+def _retraction_row(note_id, retracted_by, retracted_at, reason) -> dict:
+    row = {
+        "i": parse_id(note_id),
+        "ra": retracted_at,
+        "by": parse_id(retracted_by),
+    }
+    if reason is not None:
+        row["re"] = str(reason)
+    return row
+
+
+def _retract_work(q: Query, row: dict, redact: bool) -> int:
+    """Record the retraction; when redact, also replace the content and drop the embedding (one transaction).
+
+    0 when the note is absent or already retracted. content_hash, mentions, links and derivations stay.
+    """
+    key = [{"i": row["i"]}]
+    if q(queries.EXCLUDED_RETRACTED, key) or not q(queries.NOTE_EXISTS, key):
+        return 0
+    q(queries.insert_retraction_record("re" in row), [row])
+    if redact:
+        q(queries.RETRACT_CONTENT, [{"i": row["i"], "p": RETRACTED_CONTENT}])
+        q(queries.DROP_EMBEDDING, key)
+    return 1
+
+
 class Repository:
     def __init__(
         self,
@@ -132,29 +240,23 @@ class Repository:
         external_refs: Sequence[str] = (),
         recorded_at: dtm.datetime | None = None,
     ) -> bool:
-        """Insert a note unless note_id exists; True when written. Notes are immutable afterwards."""
-        note_id = parse_id(note_id)
+        """Insert a note unless note_id exists; True when written.
+
+        Notes are immutable afterwards, except retract() (content, embedding; STOR-07) and touch_last_used().
+        """
         text = ensure_clean(content)
-        origin_label = label(origin, Origin)
-        vf = _utc(valid_from)
         ra = _utc(recorded_at if recorded_at is not None else self._clock())
-        cfg = self._project.embedding
-        vec = None if embedding is None else _vector(embedding, cfg.dim)
-        if isinstance(external_refs, str):
-            raise TypeError("external_refs must be a sequence of strings")
-        refs = sorted({parse_external_ref(r) for r in external_refs})
-        query = queries.insert_note(kind, None if vec is None else cfg, len(refs))
-        row = {
-            "i": note_id,
-            "c": str(text),
-            "h": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "vf": vf,
-            "ra": ra,
-            "o": origin_label,
-        }
-        if vec is not None:
-            row["v"] = vec
-        row.update({f"r{k}": r for k, r in enumerate(refs)})
+        query, row = _note_stmt(
+            self._project.embedding,
+            note_id,
+            kind,
+            text,
+            valid_from,
+            origin,
+            embedding,
+            external_refs,
+            ra,
+        )
         return self._write(lambda q: q(query, [row])) > 0
 
     def _stamp(self, recorded_at: dtm.datetime | None) -> UtcDatetime:
@@ -176,15 +278,7 @@ class Repository:
         """
         note_id = parse_id(note_id)
         name = _canon(ensure_clean(concept_name))
-
-        def work(q):
-            if not q(queries.NOTE_EXISTS, [{"i": note_id}]):
-                return 0
-            q(queries.PUT_CONCEPT, [{"n": name}])
-            row = [{"i": note_id, "n": name}]
-            return 0 if q(queries.MENTION_EXISTS, row) else q(queries.PUT_MENTION, row)
-
-        return self._write(work) > 0
+        return self._write(lambda q: _mention_work(q, note_id, name)) > 0
 
     def add_link(
         self,
@@ -212,12 +306,7 @@ class Repository:
         )
 
     def _pair(self, query, a, b, origin, recorded_at) -> bool:
-        a, b = parse_id(a), parse_id(b)
-        if a == b:
-            raise ValueError("a note cannot link to itself")
-        row = [
-            {"a": a, "b": b, "ra": self._stamp(recorded_at), "o": label(origin, Origin)}
-        ]
+        row = [_pair_stmt(a, b, origin, self._stamp(recorded_at))]
         return self._write(lambda q: q(query, row)) > 0
 
     def add_session(
@@ -254,15 +343,11 @@ class Repository:
         source_id: str,
         extraction_version: str | None = None,
         model_id: str | None = None,
+        evidence_role: EvidenceRole | None = None,
     ) -> bool:
-        query = queries.insert_derivation(
-            source_kind, extraction_version is not None, model_id is not None
+        query, row = _derivation_stmt(
+            note_id, source_kind, source_id, evidence_role, extraction_version, model_id
         )
-        row = {"i": parse_id(note_id), "src": parse_id(source_id)}
-        if extraction_version is not None:
-            row["ev"] = parse_id(extraction_version)
-        if model_id is not None:
-            row["mi"] = parse_id(model_id)
         return self._write(lambda q: q(query, [row])) > 0
 
     def record_review(
@@ -274,14 +359,7 @@ class Repository:
         decided_at: dtm.datetime | None = None,
     ) -> bool:
         """First decision wins (D-01: a second review is refused by the schema, so it is skipped here)."""
-        row = [
-            {
-                "i": parse_id(note_id),
-                "d": label(decision, Decision),
-                "da": self._stamp(decided_at),
-                "by": parse_id(decided_by),
-            }
-        ]
+        row = [_review_stmt(note_id, decision, decided_by, self._stamp(decided_at))]
         return self._write(lambda q: q(queries.INSERT_REVIEW, row)) > 0
 
     def restore_retraction(
@@ -305,6 +383,176 @@ class Repository:
         return self._write(lambda q: q(query, [row])) > 0
 
     def touch_last_used(self, note_id: str, at: dtm.datetime) -> bool:
-        """The only change a note ever sees; replaces the previous value. False for a missing note."""
+        """Replaces last_used_at, the one routine change a note sees. False for a missing note."""
         row = [{"i": parse_id(note_id), "t": _utc(at)}]
         return self._write(lambda q: q(queries.TOUCH_LAST_USED, row)) > 0
+
+    def retract(
+        self,
+        note_id: str,
+        *,
+        retracted_by: str,
+        reason: str | None = None,
+        redact: bool = True,
+        retracted_at: dtm.datetime | None = None,
+    ) -> bool:
+        """Retract a note in one transaction (STOR-07, D-19); False when absent or already retracted.
+
+        redact=True (users): content becomes RETRACTED_CONTENT and the embedding is removed.
+        redact=False (MEMORY.md removals, R-4): the record only; the note leaves recall through
+        is_recallable but keeps content and vector. content_hash, mentions, links and derivations stay.
+        """
+        text = None if reason is None else ensure_clean(reason)
+        row = _retraction_row(note_id, retracted_by, self._stamp(retracted_at), text)
+        return self._write(lambda q: _retract_work(q, row, redact)) > 0
+
+    def mark_batch(
+        self,
+        batch_key: str,
+        session_id: str,
+        *,
+        state: ExtractionState,
+        attempts: int,
+        version: str,
+        recorded_at: dtm.datetime | None = None,
+    ) -> bool:
+        """Record pending or failed with an attempt count; False for a batch that is already done (R-1, D-10).
+
+        done is written only by commit(), inside the transaction that writes the notes.
+        """
+        if label(state, ExtractionState) == ExtractionState.DONE:
+            raise ValueError("done is written only by commit()")
+        key, sid = parse_id(batch_key), parse_id(session_id)
+        row = {"b": key, "st": state.value, "at": _attempts(attempts)}
+        insert = {
+            **row,
+            "s": sid,
+            "ev": parse_id(version),
+            "ra": self._stamp(recorded_at),
+        }
+
+        def work(q):
+            if q(queries.BATCH_DONE, [{"b": key}]):
+                return 0
+            q(queries.INSERT_SESSION, [{"s": sid, "ra": insert["ra"]}])
+            if q(queries.BATCH_EXISTS, [{"b": key}]):
+                q(queries.SET_BATCH_STATE, [row])
+            else:
+                q(queries.INSERT_BATCH, [insert])
+            return 1
+
+        return self._write(work) > 0
+
+    def commit(self, plan: CommitPlan) -> bool:
+        """Write a whole extraction plan in ONE transaction with its batch marker (R-1, D-12, EXTR-02).
+
+        With plan.batch the batch is marked done inside the same transaction; a batch that is already
+        done writes nothing and returns False, so a replay is a no-op. Without a batch the result is
+        True when any part was new. Everything is validated before the transaction opens.
+        """
+        ra = _utc(plan.at)
+        cfg = self._project.embedding
+        notes, mentions = [], []
+        for n in plan.notes:
+            text = ensure_clean(n.content)
+            notes.append(
+                _note_stmt(
+                    cfg,
+                    n.note_id,
+                    n.kind,
+                    text,
+                    n.valid_from,
+                    n.origin,
+                    n.embedding,
+                    (),
+                    ra,
+                )
+            )
+            mentions += [
+                (parse_id(n.note_id), _canon(ensure_clean(c))) for c in n.concepts
+            ]
+        links = [
+            (
+                queries.insert_link(k.kind),
+                _pair_stmt(k.source, k.target, plan.origin, ra),
+            )
+            for k in plan.links
+        ]
+        links += [
+            (
+                queries.INSERT_SUPERSESSION,
+                _pair_stmt(s.newer, s.older, plan.origin, ra),
+            )
+            for s in plan.supersessions
+        ]
+        derivations = [
+            _derivation_stmt(
+                d.note_id,
+                SourceKind.SESSION,
+                d.session_id,
+                d.evidence_role,
+                d.extraction_version,
+                d.model_id,
+            )
+            for d in plan.derivations
+        ]
+        sessions = {parse_id(d.session_id) for d in plan.derivations}
+        reviews = [
+            _review_stmt(r.note_id, r.decision, r.decided_by, ra) for r in plan.reviews
+        ]
+        retractions = [
+            (
+                _retraction_row(
+                    r.note_id,
+                    r.retracted_by,
+                    ra,
+                    None if r.reason is None else ensure_clean(r.reason),
+                ),
+                r.redact,
+            )
+            for r in plan.retractions
+        ]
+        batch = plan.batch
+        if batch is not None:
+            batch_key, batch_sid = parse_id(batch.batch_key), parse_id(batch.session_id)
+            sessions.add(batch_sid)
+            keys = sorted({parse_id(k) for k in batch.message_keys})
+            mark = {
+                "b": batch_key,
+                "st": ExtractionState.DONE.value,
+                "at": _attempts(batch.attempts),
+            }
+            insert = {**mark, "s": batch_sid, "ev": parse_id(batch.version), "ra": ra}
+
+        def work(q):
+            if batch is not None and q(queries.BATCH_DONE, [{"b": batch_key}]):
+                return 0
+            written = 0
+            if sessions:
+                q(
+                    queries.INSERT_SESSION,
+                    [{"s": s, "ra": ra} for s in sorted(sessions)],
+                )
+            for query, row in notes:
+                written += q(query, [row])
+            for note_id, name in mentions:
+                written += _mention_work(q, note_id, name)
+            for query, row in links:
+                written += q(query, [row])
+            for query, row in derivations:
+                written += q(query, [row])
+            for row in reviews:
+                written += q(queries.INSERT_REVIEW, [row])
+            for row, redact in retractions:
+                written += _retract_work(q, row, redact)
+            if batch is None:
+                return written
+            if q(queries.BATCH_EXISTS, [{"b": batch_key}]):
+                q(queries.SET_BATCH_STATE, [mark])
+            else:
+                q(queries.INSERT_BATCH, [insert])
+            if keys:
+                q(queries.ADD_BATCH_KEY, [{"b": batch_key, "k": k} for k in keys])
+            return written + 1
+
+        return self._write(work) > 0
