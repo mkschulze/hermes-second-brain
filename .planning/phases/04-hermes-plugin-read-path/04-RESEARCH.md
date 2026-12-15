@@ -358,15 +358,20 @@ So "TypeDB stopped" costs nothing; "TypeDB hung" costs the driver timeout per at
 | A7 | Recall latency and embedder cold-start times are Phase 3's; the 1.5 s deadline is adequate | Pattern 2 | Tune deadline from Phase 3 measurements |
 | A8 | Loader and PM verified by invoking the PM env's interpreter on the installed plugin and running `AIAgent` there; the `hermes chat` launcher under that env was not run | Summary | Launcher-level surprise (PATH/env selection) |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Phase 1/2 plan impact: relative imports + `plugin.yaml` location.**
    - Known: Phase 1 plan (`01-01-PLAN.md`) creates `src/typedb_brain/__init__.py` (one-line docstring) and `infra/*`; it does not constrain import style. Phase 4 adds `register(ctx)` to `__init__.py` and `plugin.yaml`.
    - Unclear: whether to amend Phase 1/2 now. Recommendation: add a one-line rule to Phase 2's plan/CONTEXT ("intra-package imports relative; unit test forbids `typedb_brain.` absolute imports inside the package") so nothing has to be rewritten in Phase 4.
+   - **RESOLVED:** the rule already exists (`tests/unit/test_relative_imports.py`, Phases 2-3; CONTEXT D-01 "intra-package imports stay relative"). Plan 04-01 Task 2 proves it under Hermes' synthetic module name (`_hermes_user_memory.*`) through the real loader, and Plan 04-01 Task 3 runs `test_relative_imports.py` in its verify.
 2. **Which Phase 2/3 interfaces exist when Phase 4 plans are written?** Phase 4 needs: `SecretFilter.filter(text) -> str | None` (fail closed), project resolver (`resolve(cfg) -> Project | None`), `ConnectionManager`/`Repository.put_episode(...)`, `RecallEngine.recall(query, session_id, deadline) -> RecallResult(text, count)`, embedder `ready` flag. Plan Phase 4 against these as ports with fakes; adjust names when Phase 2/3 land.
+   - **RESOLVED:** Phases 2-3 shipped; the plans use the real names: `SecretFilter.clean(text) -> CleanText` and `clean_window(parts) -> list[CleanText]` raising `FilterRefused` (core/secrets.py); `parse_slug` and `NamePolicy.db_name` (core/project.py); `inspect_project` / `open_project` (adapters/typedb/connection.py) and `Repository.add_episode` (adapters/typedb/repository.py), wrapped by the Hermes-free `Backend` of Plan 04-02 Task 3; `RecallEngine.recall(RecallRequest) -> RecallResult` with `.notes` (core/recall.py), rendered by `render_recall` (Plan 04-02 Task 1); `FastembedEmbedder.ready` / `load()` and `EmbedderNotReady` (adapters/embedder/). The deadline lives in the provider (Plan 04-03), not in the engine.
 3. **`requires_hermes` syntax.** The key is read by `requires_hermes_error`/`version_satisfies`; the accepted spec grammar was not read (catalog uses `">=X"`). Confirm with `hermes plugins validate` when writing the manifest.
+   - **RESOLVED:** the planner read `version_satisfies` in hermes_cli/plugins_manifest.py at 750c82d: comma = AND, a bare version means `>=`, so `">=1.0.2"` is accepted. Pinned in Plan 04-01 must_haves (plugin.yaml truth) and `tests/unit/test_plugin_manifest.py`; Plan 04-06 Task 1 step 5 runs `hermes plugins validate` on the installed tree.
 4. **Per-profile model cache (up to 1.24 GB each) vs a shared cache.** Decide in Phase 3; Phase 4 only passes `plugin_data_dir` through.
+   - **RESOLVED:** 04-CONTEXT.md "Claude's Discretion": one shared cache at `~/.local/share/typedb_brain/models`, overridable by `TYPEDB_BRAIN_MODEL_DIR`; per-profile state (none in Phase 4) under `plugin_data_dir("typedb_brain")`. Implemented in Plan 04-03 Task 1 (model directory resolution) and Plan 04-07 (download).
 5. **Store trivial turns as episodes?** The host skips recall for trivial prompts but still calls `sync_turn` for them ("ok", "thanks"). Recommendation: skip episodes for `is_trivial_prompt` text via a callable injected by the wrapper (keeps core Hermes-free). Planner/user may prefer to store everything.
+   - **RESOLVED:** 04-CONTEXT.md "Claude's Discretion": store everything; `sync_turn` stores every primary turn, trivial ones included (Phase 5 extraction may skip them). Implemented and tested in Plan 04-04 Task 1 (`("ok", "Done.")` stores one episode).
 
 ## Environment Availability
 

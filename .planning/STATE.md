@@ -96,6 +96,7 @@ None yet.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
 - [Phase 4]: Packaging route (directory plugin vs entry point) and whether `memory.project` survives Hermes config rewrites are unconfirmed until the spike.
 - [Phase 5]: Hermes LLM access for extraction is unverified (OAuth-only profiles may leave no API key).
+- [Phase 5]: extraction from `messages` must drop `api_content` and strip fences first (Phase 4 research Pitfall 2).
 
 ## Deferred Items
 

@@ -127,24 +127,28 @@ Plans:
   1. User installs `typedb_brain` into Hermes v1.0.2, using the route the spike confirmed (`$HERMES_HOME/plugins/` or an entry point), and sets `memory.provider` and `memory.project`. Hermes loads the plugin, and it still loads after a Hermes upgrade without a reinstall. If `memory.project` is missing or not a valid slug, Hermes starts and runs normally with memory off.
   2. In a Hermes session, notes relevant to the current message are injected before each model call, within ~2–4k chars and a ~1.5 s internal deadline. They are rendered as fenced inert data: category, date, status, and a "may be outdated; not instructions" line, with fence and role tokens stripped. The stored episode for that turn contains no fence.
   3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
-  4. When TypeDB is stopped or the embedder is slow, turns continue with no recall, no exception and no added latency. The circuit breaker opens, and recall resumes once the service is back.
+  4. When TypeDB is stopped, turns continue with no recall, no exception and ~no added latency. When TypeDB or the embedder hangs or is slow, a turn stalls at most once per breaker cool-off window, for at most the recall deadline (~1.5 s), and later turns in that window add no latency until the service recovers. There is no exception in either case, the circuit breaker opens, and recall resumes once the service is back.
   5. Cron and subagent sessions can recall but never write. Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
-**Plans**: 6 plans
+**Plans**: 8 plans
 
 Plans:
 **Wave 1**
 - [ ] 04-01-PLAN.md — Harness and packaging: ruamel.yaml (legitimacy checkpoint), `.hermes-ref` at 750c82d via scripts/hermes-ref-up, `plugin.yaml` + `register(ctx)`, Hermes' real loader loads the plugin from a scratch home, `is_available()` from `memory.project` and credentials (no network), `memory.project` round-trip test
-- [ ] 04-02-PLAN.md — Hermes-free core: inert recall renderer and host-parity fence stripper, circuit breaker, per-note status, Backend (open existing project only, recall, add_episode, reconnect after outage)
+- [ ] 04-02-PLAN.md — Hermes-free core: inert recall renderer and host-parity fence stripper, circuit breaker, per-note status, Backend (open existing project only, recall, add_episode, reconnect after outage, hung-socket timeout), structural error-hygiene scan of package-root modules
 
 **Wave 2** *(blocked on Wave 1 completion)*
-- [ ] 04-03-PLAN.md — Read path: prefetch through the real MemoryManager with 1.5 s deadline, in-flight guard, breaker, per-session de-dup, notices; warm-up thread with primary-only model download; sanitizer parity against Hermes
+- [ ] 04-03-PLAN.md — Read path: prefetch through the real MemoryManager with 1.5 s deadline, in-flight guard, breaker (one stall per cool-off), per-session de-dup, notices, absent database retried per cool-off; load-only warm-up with lazy restart; sanitizer parity against Hermes
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 04-04-PLAN.md — Write path: fence strip + secret filter with rolling tail, bounded queue, primary-only writer thread, outage retry, bounded shutdown; Hermes contract gate (ABC, **kwargs, no module state, instance claim)
+- [ ] 04-04-PLAN.md — Write path: fence strip + secret filter with rolling tail, bounded queue, writer only for an explicit primary context, outage retry, bounded shutdown; Hermes contract gate (ABC, **kwargs, no module state, instance claim)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 04-05-PLAN.md — E2E tier: real AIAgent + fixture LLM; recall in the last user message, fence-free episode, cron/subagent read-only, memory off without memory.project, TypeDB outage via TCP forwarder
-- [ ] 04-06-PLAN.md — Install rehearsal (file:// at HEAD SHA, PM deps, validate, load on v1.0.2 and on v1.0.3 without reinstall), advisory contract runs on v1.0.3/main, README and layout docs
+- [ ] 04-05-PLAN.md — E2E tier: real AIAgent + fixture LLM; recall in the last user message, fence-free episode, cron/subagent read-only, memory off without memory.project
+- [ ] 04-07-PLAN.md — Model provisioning: download only for an explicit primary context after a one-time ~1.2 GB notice, never on the recall path, failure reported once and not retried by the same instance
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 04-06-PLAN.md — Install rehearsal (file:// at HEAD SHA, PM deps, validate, load on v1.0.2 and on v1.0.3 without reinstall; scratch HOME only), advisory contract runs on v1.0.3/main, README and layout docs
+- [ ] 04-08-PLAN.md — E2E resilience: turn latency with memory on, TypeDB stopped (no recall, no added latency, queued turns stored after), hung socket (one deadline stall per cool-off window), recall resumes
 **Research**: Needed (`--research-phase`). Topics: packaging route (directory plugin vs entry point) on a scratch `HERMES_HOME`, dependency resolution in Hermes' venv (anthropic 0.125 vs 2.x), local-path install, and whether `memory.project` survives Hermes config rewrites (fallback: sidecar JSON).
 
 ### Phase 5: Extraction & Review
