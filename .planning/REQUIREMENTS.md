@@ -22,7 +22,7 @@
 
 - [x] **ISOL-01**: Each project uses its own database `hermes_memory_<slug>`, created only by `brain init`; the plugin never creates databases
 - [ ] **ISOL-02**: Project comes from the explicit `memory.project` key (strict slug); when missing or invalid, `is_available()` returns false and Hermes runs without memory
-- [ ] **ISOL-03**: A cross-project canary test proves a note stored in project A is never recalled in project B
+- [x] **ISOL-03**: A cross-project canary test proves a note stored in project A is never recalled in project B
 
 ### Storage & Schema
 
@@ -125,7 +125,7 @@
 | SAFE-04 | Phase 5 | Pending |
 | ISOL-01 | Phase 2 | Complete |
 | ISOL-02 | Phase 4 | Pending |
-| ISOL-03 | Phase 3 | Pending |
+| ISOL-03 | Phase 3 | Complete |
 | STOR-01 | Phase 2 | Complete |
 | STOR-02 | Phase 2 | Complete |
 | STOR-03 | Phase 2 | Complete |

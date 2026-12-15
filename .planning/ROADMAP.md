@@ -83,7 +83,7 @@ Plans:
   3. Developer can get a recall trace that explains, for each candidate note, why it was or was not injected (score components, or the filter that excluded it).
   4. The eval harness runs the dev set (≥100 queries) and reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate, cross-project leaks, injected chars and latency. The cross-project canary (note stored in project A, queried from project B) reports 0 leaks.
   5. The first dev baseline is recorded, and the target hit rate is set from it. The heldout set exists, sealed and never run. It has ≥60 queries, is split by session cluster, and has ≥10 queries per category.
-**Plans**: 10/13 plans executed
+**Plans**: 11/13 plans executed
 
 Plans:
 **Wave 1**
@@ -103,7 +103,7 @@ Plans:
 - [x] 03-10-PLAN.md — Eval runner, seeding, embedding cache, pinned result schema, dev-set balance test, dev-only CLI gate
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 03-11-PLAN.md — Cross-project canary with control (ISOL-03), ablation, floor sweep, one-field overrides
+- [x] 03-11-PLAN.md — Cross-project canary with control (ISOL-03), ablation, floor sweep, one-field overrides
 
 **Wave 5** *(blocked on Wave 4 completion)*
 - [ ] 03-12-PLAN.md — First dev baseline (gemma), ablation, sweep; jina comparison; embedder decision checkpoint on a tie
@@ -167,7 +167,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
-| 3. Recall Engine & Dev Baseline | 10/13 | In Progress | - |
+| 3. Recall Engine & Dev Baseline | 11/13 | In Progress | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
