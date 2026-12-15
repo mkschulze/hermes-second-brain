@@ -14,7 +14,17 @@ import pytest
 from fake_embedder import FakeEmbedder
 from hermes_ref import pinned_commit, ref_dir
 
-from .fakes import ENV, N1, N2, SLUG, UNSET, FakeBackend, backend_factory, join_warmup
+from .fakes import (
+    ENV,
+    N1,
+    N2,
+    SLUG,
+    UNSET,
+    FakeBackend,
+    backend_factory,
+    fetch_stub,
+    join_warmup,
+)
 
 _SRC = Path(__file__).resolve().parents[2] / "src" / "typedb_brain"
 
@@ -87,6 +97,7 @@ def make(hermes_src, scratch_home, monkeypatch):
         notices=True,
         initialize=True,
         manager=True,
+        fetch=None,
         **kw,
     ):
         from agent.memory_manager import MemoryManager
@@ -103,23 +114,41 @@ def make(hermes_src, scratch_home, monkeypatch):
             available=available,
             embedder_calls=[],
             notices=[],
+            events=[],  # ("notice", key, text) and ("fetch", model_id, dir, thread), in call order
+            embedders=[],
             home=scratch_home,
         )
+
+        def make_available():
+            h.available = True
+            for e in h.embedders:
+                e._available = True
+
+        h.make_available = make_available
+        # a provider that is not told otherwise must never reach the real, 1.2 GB fetch_model
+        fetch = (fetch or (lambda h: fetch_stub(h.events)))(h)
         h.factory = backend_factory(h.fake)
 
         def make_embedder(config, model_dir):
             h.embedder_calls.append((config, model_dir))
-            return FakeEmbedder(config, ready=h.available)
+            h.embedders.append(FakeEmbedder(config, ready=h.available))
+            return h.embedders[-1]
 
         h.provider = TypeDBBrainProvider(
-            open_backend=h.factory, make_embedder=make_embedder, **kw
+            open_backend=h.factory,
+            make_embedder=make_embedder,
+            fetch_model=fetch,
+            **kw,
         )
         h.manager = MemoryManager() if manager else None
         h.init_kwargs = {"platform": "cli", "hermes_home": str(scratch_home)}
         if ctx is not UNSET:
             h.init_kwargs["agent_context"] = ctx
         if notices:
-            h.init_kwargs["notice_callback"] = h.notices.append
+            h.init_kwargs["notice_callback"] = lambda n: (
+                h.notices.append(n),
+                h.events.append(("notice", n.key, n.text)),
+            )
         if initialize:
             if manager:
                 h.manager.add_provider(h.provider)

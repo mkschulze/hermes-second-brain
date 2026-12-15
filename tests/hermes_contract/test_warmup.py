@@ -1,0 +1,107 @@
+"""D-03 model provisioning through Hermes' real MemoryManager: only a primary session downloads, on the
+warm-up thread, after a notice; the recall path never waits (RECL-01, PLUG-03, PLUG-04, R-4)."""
+
+import time
+from pathlib import Path
+
+import pytest
+
+from .fakes import EMBEDDING, UNSET, fetch_stub, join_warmup
+
+pytestmark = pytest.mark.hermes
+
+QUERY = "deploy the QUERYMARK brain"
+
+
+def fetching(**kw):
+    """A `fetch=` factory for the make fixture: the stub flips the embedder available unless told not to."""
+    return lambda h: fetch_stub(h.events, on_fetch=h.make_available, **kw)
+
+
+def fetches(h):
+    return [e for e in h.events if e[0] == "fetch"]
+
+
+def test_a_cached_model_is_never_fetched(make):
+    h = make(fetch=fetching())
+    assert fetches(h) == []
+    assert h.manager.prefetch_all(QUERY, session_id="s1") != ""
+
+
+def test_a_missing_model_is_announced_then_fetched_on_the_warmup_thread(make):
+    h = make(available=False, fetch=fetching())
+    kinds = [(e[0], e[1]) for e in h.events]
+    assert kinds == [
+        ("notice", "typedb_brain.model"),
+        ("fetch", EMBEDDING.model_id),
+    ]
+    text = h.events[0][2]
+    assert "1.2 GB" in text and EMBEDDING.model_id in text
+    assert h.events[1][3] == "typedb-brain-warmup"
+    # no restart: the same warm-up loaded the model after the download
+    assert h.manager.prefetch_all(QUERY, session_id="s1") != ""
+    assert h.provider.recall_status().count == 2
+    assert len(h.embedder_calls) == 1
+
+
+def test_the_download_goes_to_the_default_dir_or_the_override(
+    make, monkeypatch, tmp_path
+):
+    h = make(available=False, fetch=fetching())
+    assert fetches(h)[0][2] == Path.home() / ".local/share/typedb_brain/models"
+    monkeypatch.setenv("TYPEDB_BRAIN_MODEL_DIR", str(tmp_path / "models"))
+    h2 = make(available=False, fetch=fetching())
+    assert Path(fetches(h2)[0][2]) == tmp_path / "models"
+    assert h2.embedder_calls[0][1] == tmp_path / "models"
+
+
+@pytest.mark.parametrize("ctx", ["cron", "subagent", "flush", "weird", None, UNSET])
+def test_only_the_exact_primary_context_downloads(make, ctx):
+    h = make(ctx=ctx, available=False, cooloff_s=0.05, fetch=fetching(), manager=False)
+    time.sleep(0.1)
+    h.provider.prefetch(QUERY, session_id="s1")  # a prefetch-triggered warm-up
+    join_warmup()
+    assert fetches(h) == []
+    assert h.provider.prefetch(QUERY, session_id="s1") == ""
+    assert not [e for e in h.events if e[0] == "notice" and e[1].endswith(".model")]
+
+
+def test_a_failed_download_is_reported_once_and_left_to_the_next_session(make, caplog):
+    exc = RuntimeError("boom-secret-text")
+    h = make(available=False, cooloff_s=0.05, fetch=fetching(exc=exc))
+    assert [e[1] for e in h.events if e[0] == "notice"] == [
+        "typedb_brain.model",
+        "typedb_brain.model_failed",
+    ]
+    for _ in range(3):  # prefetch-triggered warm-ups of the same instance
+        time.sleep(0.1)
+        h.provider.prefetch(QUERY, session_id="s1")
+        join_warmup()
+    assert len(fetches(h)) == 1
+    assert "RuntimeError" in caplog.text and "boom-secret-text" not in caplog.text
+    assert all("boom-secret-text" not in str(e) for e in h.events)
+    # a new provider instance (a later session) tries again
+    h2 = make(available=False, cooloff_s=0.05, fetch=fetching(exc=exc))
+    assert len(fetches(h2)) == 1
+
+
+def test_prefetch_never_waits_for_the_download(make):
+    import threading
+
+    gate = threading.Event()
+    h = make(available=False, initialize=False, fetch=fetching(block=gate))
+    h.manager.add_provider(h.provider)
+    h.manager.initialize_all(session_id="s1", **h.init_kwargs)
+    deadline = time.monotonic() + 3
+    while not fetches(h):  # the warm-up is now inside the blocked download
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    for _ in range(5):
+        start = time.monotonic()
+        assert h.manager.prefetch_all(QUERY, session_id="s1") == ""
+        assert time.monotonic() - start < 0.05
+    gate.set()
+    join_warmup()
+    assert [e[3] for e in fetches(h)] == ["typedb-brain-warmup"]
+    assert threading.current_thread().name != "typedb-brain-warmup"
+    assert h.manager.prefetch_all(QUERY, session_id="s1") != ""
