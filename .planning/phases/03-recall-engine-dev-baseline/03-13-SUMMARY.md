@@ -91,3 +91,28 @@ None. Only test_ databases on 127.0.0.1:1760 were used; no run downloaded anythi
 
 - FOUND: eval/target.toml, tests/unit/test_eval_target.py, eval/results/dev-calibrated.json, eval/results/trials.md
 - FOUND commits 824b2f4, d099046, f112f55 (target commit precedes calibration commit)
+
+## WR-01 re-baseline (2026-12-15)
+
+Code review finding WR-01 (commit d608269): half of the 2,000 background notes were never-accepted steering notes that the recall policy hides, so the original runs saw about 1,000 effective distractors. After the generator fix (all 2,000 recallable) the baseline, calibrated run and the four trials were re-run on the same stack (gemma, 112 dev queries, same fixtures manifest 86f84f7a..., TypeDB test_ databases on 127.0.0.1:1760). The baseline re-run used the original start floors 0.42 / 0.35 (`--set-config floor_low=0.35`), because `RecallConfig.for_model` now returns the calibrated 0.42 / 0.42. The heldout was not touched; nothing here says anything about heldout performance.
+
+| quantity | old (1,000 effective distractors) | new (2,000 recallable) |
+|---|---|---|
+| baseline hit@5 (default floors 0.42 / 0.35) | 0.8163 (80/98) | 0.8163 (80/98) |
+| baseline hit@1 / hit@3 | 0.4388 / 0.6837 | 0.4388 / 0.6837 |
+| ablation hit@5 (vector / vector+concept / full) | 0.7653 / 0.8061 / 0.8163 | 0.7653 / 0.8061 / 0.8163 |
+| target (baseline minus 0.10) | 0.7163 | 0.7163 (unchanged; test_eval_target passes) |
+| sweep.chosen floors | 0.42 / 0.42 | 0.42 / 0.42 (CALIBRATED_FLOORS unchanged) |
+| calibrated hit@5 (0.42 / 0.42) | 0.8265 (81/98) | 0.8265 (81/98) |
+| calibrated MRR | 0.6283 | 0.6266 |
+| off-domain empty-correct | 1.0 (7/7) | 1.0 (7/7) |
+| near-domain negative leak rate | 0.7143 (5/7) | 0.7143 (5/7) |
+| injected-irrelevant (calibrated, of injected notes) | 0.8401 (520/619) | 0.8406 (522/621) |
+| injected-irrelevant (baseline) | 0.8454 (536/634) | 0.8459 (538/636) |
+| stale-leak / canary leaks | 0 (n=112) / 0 with control ok | 0 (n=112) / 0 over 114 probes, control ok |
+| trials (b/c, McNemar p, hit@5) | hop_decay 0.4: 0/4, 0.125; 0.8: 3/0, 0.25; w_concept 0.5: 0/2, 0.5; 1.5: 1/0, 1.0 | identical, all ties |
+| decision | no change adopted | no change adopted |
+
+What moved: the only changes are in injected-irrelevant (a few extra distractors injected), calibrated MRR (-0.0017), and the floor-sweep rows at floor_low below about 0.37 (hit@5 about 1 to 2 points lower at floors 0.30 to 0.36, for example floor 0.34: 0.8163 to 0.7959). The sweep maximum, the chosen pair and every hit@5 at floors of 0.37 and above are unchanged. The doubled distractor density therefore did not change any recorded conclusion, target or default. The gemma vs jina result (`dev-baseline-jina.json`, `embedder-comparison.md`) was not re-run and is annotated as measured before the fix. The hard-coded numbers in `MDE_NOTE` in eval/runner.py (IN-05) were not revisited.
+
+Commits: 5770531 (baseline), 77f244e (target re-derivation, empty commit because the value is unchanged), 90fd7da (calibrated run, floors unchanged), 79a0cae (trials and comparison note).
