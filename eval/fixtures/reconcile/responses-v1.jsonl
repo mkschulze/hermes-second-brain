@@ -1,0 +1,96 @@
+{"id": "dup-01", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-02", "decision": "supersedes", "target": 1, "evidence_quote": "replaced the old pin with v1.0.2", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "replaced the old pin with v1.0.2"}}
+{"id": "dup-03", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-04", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-05", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-06", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-07", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-08", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-09", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-10", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-11", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-12", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-13", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-14", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-15", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "dup-16", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-01", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-02", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-03", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-04", "decision": "supersedes", "target": 1, "evidence_quote": "stay free of network imports from now on", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "stay free of network imports from now on"}}
+{"id": "rel-05", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-06", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-07", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-08", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-09", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-10", "decision": "supersedes", "target": 1, "evidence_quote": "ab sofort Pflicht", "second": {"decision": "contradicts", "target": 1, "evidence_quote": ""}}
+{"id": "rel-11", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-12", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-13", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-14", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-15", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "rel-16", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-01", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-02", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-03", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-04", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-05", "decision": "supersedes", "target": 1, "evidence_quote": "ruff check and ruff format before committing", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "ruff check and ruff format before committing"}}
+{"id": "ref-06", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-07", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-08", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-09", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-10", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-11", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-12", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-13", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-14", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-15", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "ref-16", "decision": "refines", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-01", "decision": "supersedes", "target": 1, "evidence_quote": "The brain now uses port 1750", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "The brain now uses port 1750"}}
+{"id": "con-02", "decision": "supersedes", "target": 1, "evidence_quote": "We pin v1.0.3 now", "second": {"decision": "contradicts", "target": 1, "evidence_quote": ""}}
+{"id": "con-03", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-04", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-05", "decision": "supersedes", "target": 1, "evidence_quote": "tox is no longer used", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "tox is no longer used"}}
+{"id": "con-06", "decision": "supersedes", "target": 1, "evidence_quote": "Earlier we said the release is planned for 2026-12-01", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "Earlier we said the release is planned for 2026-12-01"}}
+{"id": "con-07", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-08", "decision": "supersedes", "target": 1, "evidence_quote": "gilt nicht mehr", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "gilt nicht mehr"}}
+{"id": "con-09", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-10", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-11", "decision": "duplicate", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-12", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-13", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-14", "decision": "supersedes", "target": 1, "evidence_quote": "das alte Verhalten ist ersetzt", "second": {"decision": "contradicts", "target": 1, "evidence_quote": ""}}
+{"id": "con-15", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "con-16", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "sup-01", "decision": "supersedes", "target": 1, "evidence_quote": "we moved the brain to port 1760", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "we moved the brain to port 1760"}}
+{"id": "sup-02", "decision": "supersedes", "target": 1, "evidence_quote": "upgraded Hermes from v1.0.0 to v1.0.2", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "upgraded Hermes from v1.0.0 to v1.0.2"}}
+{"id": "sup-03", "decision": "supersedes", "target": 1, "evidence_quote": "Jenkins ist abgeschaltet", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "Jenkins ist abgeschaltet"}}
+{"id": "sup-04", "decision": "supersedes", "target": 1, "evidence_quote": "We dropped bge-small-en-v1.5", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "We dropped bge-small-en-v1.5"}}
+{"id": "sup-05", "decision": "supersedes", "target": 1, "evidence_quote": "I changed my mind: keep it short from now on", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "I changed my mind: keep it short from now on"}}
+{"id": "sup-06", "decision": "supersedes", "target": 1, "evidence_quote": "ab jetzt bitte kurze Antworten", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "ab jetzt bitte kurze Antworten"}}
+{"id": "sup-07", "decision": "supersedes", "target": 1, "evidence_quote": "extraction runs in the background now", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "extraction runs in the background now"}}
+{"id": "sup-08", "decision": "supersedes", "target": 1, "evidence_quote": "gilt nicht mehr, ab sofort wird nur noch storniert", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "gilt nicht mehr, ab sofort wird nur noch storniert"}}
+{"id": "sup-09", "decision": "contradicts", "target": 1, "evidence_quote": "", "second": null}
+{"id": "sup-10", "decision": "supersedes", "target": 1, "evidence_quote": "Die manuelle Migration ist überholt", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "Die manuelle Migration ist überholt"}}
+{"id": "sup-11", "decision": "supersedes", "target": 1, "evidence_quote": "it is now planned for 2026-12-15 instead of 2026-12-01", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "it is now planned for 2026-12-15 instead of 2026-12-01"}}
+{"id": "sup-12", "decision": "supersedes", "target": 1, "evidence_quote": "We raised the context budget from 2000 to 3000 characters", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "We raised the context budget from 2000 to 3000 characters"}}
+{"id": "sup-13", "decision": "supersedes", "target": 1, "evidence_quote": "it lives in a vault file now", "second": {"decision": "contradicts", "target": 1, "evidence_quote": ""}}
+{"id": "sup-14", "decision": "supersedes", "target": 1, "evidence_quote": "extraction is on by default from now on", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "extraction is on by default from now on"}}
+{"id": "sup-15", "decision": "supersedes", "target": 1, "evidence_quote": "war nur befristet und ist ausgelaufen", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "war nur befristet und ist ausgelaufen"}}
+{"id": "sup-16", "decision": "supersedes", "target": 1, "evidence_quote": "Wir haben die parallelen Writer abgeschafft", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "Wir haben die parallelen Writer abgeschafft"}}
+{"id": "new-01", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-02", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-03", "decision": "related", "target": 1, "evidence_quote": "", "second": null}
+{"id": "new-04", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-05", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-06", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-07", "decision": "supersedes", "target": 1, "evidence_quote": "Sitz in Köln gilt nicht mehr", "second": {"decision": "supersedes", "target": 1, "evidence_quote": "Sitz in Köln gilt nicht mehr"}}
+{"id": "new-08", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-09", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-10", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-11", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-12", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-13", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-14", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-15", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
+{"id": "new-16", "decision": "add", "target": 0, "evidence_quote": "", "second": null}
