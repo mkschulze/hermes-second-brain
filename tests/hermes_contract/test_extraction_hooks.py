@@ -10,7 +10,7 @@ import time
 
 import pytest
 from fake_llm import RecordedLlm
-from secret_corpus import ANT
+from secret_corpus import ANT, PEM, PEM_BODY
 
 from typedb_brain.adapters.typedb.errors import ReadFailed
 from typedb_brain.core.identifiers import ExtractionState
@@ -485,33 +485,34 @@ def test_the_capture_takes_the_newest_messages_within_the_cap(make):
 
 
 def test_tool_output_is_cut_before_it_counts_against_the_cap(make):
-    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW, TypeDBBrainProvider
+    from typedb_brain.hermes_plugin import _TOOL_RAW, TypeDBBrainProvider
 
     rows = [{"role": "user", "content": "what is the port of the brain database?"}]
     rows += [{"role": "tool", "content": "t" * 100_000}] * 10  # 1 MB of tool output
     rows.append({"role": "user", "content": "and the user of it?"})
     picked, _, skipped = TypeDBBrainProvider._newest(rows)
     assert skipped == 0 and len(picked) == 12  # the older user turn is not pushed out
-    kept = _TOOL_RAW - _TOOL_MARGIN
-    assert all(len(r["content"]) == kept for r in picked if r["role"] == "tool")
+    assert all(len(r["content"]) == _TOOL_RAW for r in picked if r["role"] == "tool")
 
 
-@pytest.mark.parametrize("secret", [ANT, "-----BEGIN PRIVATE KEY-----"])
-@pytest.mark.parametrize("offset", [0, 4096])
-def test_a_key_split_by_the_raw_tool_cut_never_reaches_the_spool(make, secret, offset):
-    from typedb_brain.hermes_plugin import _TOOL_MARGIN, _TOOL_RAW
-
+@pytest.mark.parametrize(
+    "offset", [10, 1900, 1980]
+)  # 1980: the key straddles the 2 KB cut
+@pytest.mark.parametrize(
+    ("secret", "parts"),
+    [(ANT, [ANT]), (PEM, PEM_BODY)],
+    ids=["key", "pem"],
+)
+def test_a_key_in_tool_output_never_reaches_the_spool(make, secret, parts, offset):
+    """The filter masks the key before the 2 KB cut; with the filter stubbed out this fails."""
     h = make(available=False)
-    at = (
-        _TOOL_RAW - offset - len(secret) // 2
-    )  # the key straddles the cut (and the margin's edge)
-    tool = "t" * at + secret + "t" * (2 * _TOOL_RAW)
-    msgs = [{"role": "tool", "content": tool}, *conversation()]
-    h.provider.on_session_end(msgs)
+    tool = "t" * offset + "\n" + secret + "\n" + "t" * 3000
+    h.provider.on_session_end([{"role": "tool", "content": tool}, *conversation()])
     wait_for(lambda: len(jobs(h)) == 1, "the spooled window")
     body = jobs(h)[0].read_text()
-    assert _TOOL_MARGIN >= 4096
-    assert not any(secret[i : i + 12] in body for i in range(len(secret) - 11))
+    assert "t" * 10 in body  # the tool text itself was kept
+    for part in parts:
+        assert not any(part[i : i + 12] in body for i in range(len(part) - 11))
 
 
 def test_the_hooks_return_at_once_and_a_capture_behind_a_busy_job_survives_shutdown(

@@ -101,11 +101,11 @@ _JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _XJOIN_S = 1.0  # ... and this long for the extraction thread, so a hung LLM call costs shutdown 1 s (D-21)
 # clean_window refuses more than 1 MiB: a capture takes the newest messages up to this many characters
 _CAPTURE_CAP = 512 * 1024
-# A tool message longer than _TOOL_RAW is cut before it counts against _CAPTURE_CAP and before the filter
-# sees it, and the last _TOOL_MARGIN characters of what is left are dropped as well: the 2 KB eligible_turns
-# keeps is cut after filtering, so a key split by this raw cut lies far beyond what is ever stored (WR-06).
+# A tool message longer than _TOOL_RAW is cut to it before it counts against _CAPTURE_CAP and before the
+# filter sees it (WR-06). eligible_turns keeps only the first TOOL_CAP characters, cut after filtering, so
+# a key split by this raw cut lies ~30 KB beyond anything stored. shortcut: that holds unless the
+# filter or strip_fences shrinks a >30 KB message to under 2 KB; no known pattern does.
 _TOOL_RAW = TOOL_CAP * 16
-_TOOL_MARGIN = 4096  # longer than any key or PEM block pattern
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _DROPPED = "typedb_brain.dropped"
@@ -1241,7 +1241,7 @@ class TypeDBBrainProvider(MemoryProvider):
         return [
             {
                 "role": m.get("role"),
-                "content": c[: _TOOL_RAW - _TOOL_MARGIN]
+                "content": c[:_TOOL_RAW]
                 if m.get("role") == "tool"
                 and isinstance(c := m.get("content"), str)
                 and len(c) > _TOOL_RAW
