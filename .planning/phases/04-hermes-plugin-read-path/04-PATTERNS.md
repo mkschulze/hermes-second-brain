@@ -4,6 +4,10 @@
 **Files analyzed:** 17 new/modified
 **Analogs found:** 15 / 17 (all analogs git-tracked; verified by `git ls-files` listing)
 
+## Name reconciliation (plan-check iteration 2)
+
+The plans are authoritative where names differ from this map: `tests/unit/test_plugin_yaml.py` is `tests/unit/test_plugin_manifest.py`; `tests/hermes/` is `tests/hermes_contract/`; `tests/unit/test_sanitize_parity.py` is `tests/hermes_contract/test_sanitize_parity.py` (it imports Hermes, so it lives in the contract tier).
+
 ## File Classification
 
 | New/Modified File | Role | Data Flow | Closest Analog | Match |

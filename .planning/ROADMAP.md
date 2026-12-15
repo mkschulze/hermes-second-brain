@@ -128,7 +128,7 @@ Plans:
   2. In a Hermes session, notes relevant to the current message are injected before each model call, within ~2–4k chars and a ~1.5 s internal deadline. They are rendered as fenced inert data: category, date, status, and a "may be outdated; not instructions" line, with fence and role tokens stripped. The stored episode for that turn contains no fence.
   3. Each turn is secret-filtered inline and stored as an `episode` by a background writer started through `spawn_context_thread`. Turn latency is unchanged.
   4. When TypeDB is stopped, turns continue with no recall, no exception and ~no added latency. When TypeDB or the embedder hangs or is slow, a turn stalls at most once per breaker cool-off window, for at most the recall deadline (~1.5 s), and later turns in that window add no latency until the service recovers. There is no exception in either case, the circuit breaker opens, and recall resumes once the service is back.
-  5. Cron and subagent sessions can recall but never write. Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
+  5. Cron sessions can recall but never write; subagent sessions are suppressed by the host (no recall, no writes). Contract tests against the real MemoryProvider ABC at `750c82d` pass. Every hook accepts `**kwargs`, and there is no module-level state.
 **Plans**: 8 plans
 
 Plans:
@@ -143,7 +143,7 @@ Plans:
 - [ ] 04-04-PLAN.md — Write path: fence strip + secret filter with rolling tail, bounded queue, writer only for an explicit primary context, outage retry, bounded shutdown; Hermes contract gate (ABC, **kwargs, no module state, instance claim)
 
 **Wave 4** *(blocked on Wave 3 completion)*
-- [ ] 04-05-PLAN.md — E2E tier: real AIAgent + fixture LLM; recall in the last user message, fence-free episode, cron/subagent read-only, memory off without memory.project
+- [ ] 04-05-PLAN.md — E2E tier: real AIAgent + fixture LLM; recall in the last user message, fence-free episode, cron read-only, subagent suppressed by the host (no recall, no writes), memory off without memory.project
 - [ ] 04-07-PLAN.md — Model provisioning: download only for an explicit primary context after a one-time ~1.2 GB notice, never on the recall path, failure reported once and not retried by the same instance
 
 **Wave 5** *(blocked on Wave 4 completion)*

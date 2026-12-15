@@ -10,7 +10,7 @@ Hermes v1.0.2 (`750c82d`) loads `typedb_brain` as its memory provider. Before ev
 
 Each turn is secret-filtered inline and stored as an `episode` by a background writer. Nothing blocks or crashes the agent loop.
 
-Cron and subagent sessions can recall but never write. A missing or invalid `memory.project` means Hermes runs normally with memory off.
+Cron sessions can recall but never write; subagent sessions are suppressed by the host (no recall, no writes; amended 2026-12-15 with ROADMAP criterion 5). A missing or invalid `memory.project` means Hermes runs normally with memory off.
 
 Out of scope:
 - extraction, plus the `on_pre_compress`, `on_session_end` and `on_memory_write` behaviour (Phase 5)
