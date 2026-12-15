@@ -586,3 +586,19 @@ def test_engine_and_modules_hold_no_mutable_state():
     assert not hasattr(
         RecallEngine(StubReader([], []), StubEmbedder(), BASE), "__dict__"
     )
+
+
+# --- Phase 4: per-note status shown to the model (R-3) ---
+
+
+def test_status_is_current_for_fresh_and_never_used_notes():
+    fresh = note("a", last_used=NOW - timedelta(days=1))
+    never = note("b")
+    result = run(StubReader([("a", 0.9), ("b", 0.8)], [fresh, never]))
+    assert [n.status for n in result.notes] == ["current", "current"]
+
+
+def test_status_is_stale_after_stale_after_days_without_use():
+    old = note("a", last_used=NOW - timedelta(days=BASE.stale_after_days + 1))
+    result = run(StubReader([("a", 0.9)], [old]))
+    assert [n.status for n in result.notes] == ["stale"]
