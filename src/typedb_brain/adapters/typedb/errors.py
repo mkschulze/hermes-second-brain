@@ -15,6 +15,12 @@ def error_code(e: BaseException) -> str:
     return m.group(1) if m else type(e).__name__
 
 
+def is_outage_code(code: str) -> bool:
+    """A connection or timeout failure (CXN04 refused, CXN39 timeout; measured) or a retryable isolation
+    conflict (STC2): the same write may succeed later, so it is never a reason to drop a turn."""
+    return code.startswith("CXN") or code == "STC2"
+
+
 class BrainError(Exception):
     pass
 

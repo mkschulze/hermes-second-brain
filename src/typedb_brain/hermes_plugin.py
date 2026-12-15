@@ -20,6 +20,7 @@ from .adapters.typedb.errors import (
     SchemaMismatch,
     WriteFailed,
     error_code,
+    is_outage_code,
 )
 from .backend import RECALL_TIMEOUT_MS, WRITE_TIMEOUT_MS, Backend
 from .core.breaker import Breaker
@@ -494,7 +495,7 @@ class TypeDBBrainProvider(MemoryProvider):
     ) -> None:
         # messages and turn_author are accepted and never read: api_content carries the previous recall
         # block and tool output is out of scope (D-11)
-        if self._writer is None or self._filter is None:
+        if self._closed or self._writer is None or self._filter is None:
             return
         u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
         if not u.strip() and not a.strip():
@@ -577,18 +578,23 @@ class TypeDBBrainProvider(MemoryProvider):
                     break
                 except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
                     self._backend_error(error_code(e), type(e), "write", backend)
-                    # An outage or an absent database (open and read failures) is retried for as long as it
-                    # lasts. A failed write on an open connection may be deterministic (schema, size,
-                    # permission): bounded, so it cannot block every later turn (WR-03).
-                    if isinstance(e, WriteFailed) or not isinstance(e, BrainError):
+                    # Outages (open and read failures, and connection or timeout codes on a write) are
+                    # retried for as long as they last. A failed write on an open connection may be
+                    # deterministic (schema, size, permission): bounded, so it cannot block every later
+                    # turn (WR-03). `poison` counts consecutive deterministic failures only.
+                    code = error_code(e)
+                    if is_outage_code(code):
+                        poison = 0
+                    elif isinstance(e, WriteFailed) or not isinstance(e, BrainError):
                         poison += 1
                         if poison >= _MAX_POISON_ATTEMPTS:
                             log.warning(
                                 "typedb_brain turn dropped code=%s attempts=%d",
-                                error_code(e),
+                                code,
                                 poison,
                             )
                             self._count("dropped", "write_failed")
+                            delay = min(_RETRY_FIRST_S, self._retry_max_s)
                             break
                     if self._pause(delay):
                         return  # the turn stays counted as unstored

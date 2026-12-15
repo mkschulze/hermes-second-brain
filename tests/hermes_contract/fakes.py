@@ -4,7 +4,7 @@ import threading
 import time
 from datetime import UTC, datetime
 
-from typedb_brain.adapters.typedb.errors import ReadFailed
+from typedb_brain.adapters.typedb.errors import ReadFailed, WriteFailed
 from typedb_brain.backend import RECALL_TIMEOUT_MS
 from typedb_brain.core.project import EmbeddingConfig
 from typedb_brain.core.recall import RecalledNote, RecallResult
@@ -55,8 +55,9 @@ class FakeBackend:
         self.store_block: threading.Event | None = None
         self.store_exc: BaseException | None = None
         self.store_fail_n = (
-            0  # fail this many add_episode calls with ReadFailed("CONN"), then work
+            0  # fail this many add_episode calls with WriteFailed(store_fail_code), then work
         )
+        self.store_fail_code = "CXN04"  # connection refused, as run_write reports it
         self.write_threads: list[str] = []
         self.write_types: list[type] = []
         self._lock = threading.Lock()
@@ -82,7 +83,7 @@ class FakeBackend:
             self.store_block.wait()
         if self.store_fail_n > 0:
             self.store_fail_n -= 1
-            raise ReadFailed("CONN")
+            raise WriteFailed(self.store_fail_code)
         if self.store_exc is not None:
             raise self.store_exc
         self.write_threads.append(threading.current_thread().name)

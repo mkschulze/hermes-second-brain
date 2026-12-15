@@ -191,7 +191,32 @@ def test_a_deterministic_write_failure_does_not_block_the_queue(make, caplog):
 
 def test_an_outage_is_retried_without_a_limit(make):
     h = make(manager=False, retry_max_s=0.01)
-    h.fake.store_fail_n = 12  # ReadFailed("CONN"): far more than the poison limit
+    h.fake.store_fail_n = 12  # WriteFailed("CXN04"): far more than the poison limit
+    h.provider.sync_turn("u", "a")
+    assert len(stored(h)) == 1 and h.provider.dropped == 0
+
+
+@pytest.mark.parametrize("code", ["CXN04", "CXN39", "STC2"])
+def test_a_turn_survives_more_than_the_poison_limit_of_outage_codes(make, code):
+    h = make(manager=False, retry_max_s=0.01)
+    h.fake.store_fail_code = code
+    h.fake.store_fail_n = 12
+    h.provider.sync_turn("u", "a")
+    assert len(stored(h)) == 1 and h.provider.dropped == 0
+
+
+def test_an_outage_failure_resets_the_poison_count(make):
+    h = make(manager=False, retry_max_s=0.01)
+    outcomes = iter(["CNT9"] * 4 + ["CXN39"] + ["CNT9"] * 4)  # 8 deterministic, never 5 in a row
+    real = h.fake.add_episode
+
+    def flaky(*a, **kw):
+        code = next(outcomes, None)
+        if code is not None:
+            raise WriteFailed(code)
+        return real(*a, **kw)
+
+    h.fake.add_episode = flaky
     h.provider.sync_turn("u", "a")
     assert len(stored(h)) == 1 and h.provider.dropped == 0
 
