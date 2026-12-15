@@ -158,7 +158,8 @@ def _words(text: str) -> list[str]:
 
 
 def _negated(text: str) -> bool:
-    return bool(_NEGATIONS & set(_words(text)))
+    contraction = re.search(r"n't\b", norm_text(text.translate(_APOSTROPHES)))
+    return bool(_NEGATIONS & set(_words(text))) or contraction is not None
 
 
 def _locate(quote: list[str], turn_text: str) -> tuple[str, str] | None:
@@ -194,6 +195,9 @@ def _quote_supports(quote: str, clause: str, text: str) -> bool:
     content = {w for w in _words(text) if w not in _STOPWORDS}
     supported = content & set(q)
     if not content or _negated(text) != _negated(clause):
+        return False
+    # a negation in the note must be in the quote itself, and is never the one allowed unsupported word
+    if _negated(text) and (not _negated(quote) or _NEGATIONS & (content - set(q))):
         return False
     if len(content) <= 2:
         return len(supported) == len(content)

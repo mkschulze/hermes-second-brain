@@ -410,3 +410,19 @@ def test_unicode_apostrophes_still_count_as_negation(apostrophe):
     assert kept.category == NoteKind.USER_PREFERENCE
     flipped = _user_note(user, "I want tabs in YAML files.", "want tabs in YAML files")
     assert flipped.category == NoteKind.PROJECT_FACT
+
+
+def test_the_generic_contraction_check_catches_words_off_the_list():
+    from typedb_brain.extraction.schema import _negated
+
+    assert _negated("You mustn't use tabs") and _negated("You mustn’t use tabs")
+    assert not _negated("The monument stands")
+
+
+def test_a_negation_only_in_the_clause_not_the_quote_is_downgraded():
+    d = _user_note(
+        "I do not want tabs in YAML files",
+        "Do not want tabs in YAML files.",
+        "want tabs in YAML files",
+    )
+    assert d.category == NoteKind.PROJECT_FACT
