@@ -602,3 +602,37 @@ def test_status_is_stale_after_stale_after_days_without_use():
     old = note("a", last_used=NOW - timedelta(days=BASE.stale_after_days + 1))
     result = run(StubReader([("a", 0.9)], [old]))
     assert [n.status for n in result.notes] == ["stale"]
+
+
+# --- Phase 5: assistant-only workflows are marked unverified (D-22, R-8) ---
+
+
+def workflow(note_id, roles, kind="learned_workflow", last_used=None):
+    return dataclasses.replace(
+        note(note_id, kind=kind, last_used=last_used), evidence_roles=frozenset(roles)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "roles", "status"),
+    [
+        ("learned_workflow", {"assistant"}, "current unverified"),
+        ("learned_workflow", {"assistant", "tool"}, "current unverified"),
+        ("learned_workflow", {"assistant", "user"}, "current"),
+        ("learned_workflow", set(), "current"),
+        ("project_fact", {"assistant"}, "current"),
+    ],
+)
+def test_unverified_status_only_for_workflows_without_user_evidence(
+    kind, roles, status
+):
+    result = run(StubReader([("a", 0.9)], [workflow("a", roles, kind)]))
+    assert [n.status for n in result.notes] == [status]
+
+
+def test_a_stale_unverified_workflow_says_both():
+    old = NOW - timedelta(days=BASE.stale_after_days + 1)
+    result = run(
+        StubReader([("a", 0.9)], [workflow("a", {"assistant"}, last_used=old)])
+    )
+    assert [n.status for n in result.notes] == ["stale unverified"]

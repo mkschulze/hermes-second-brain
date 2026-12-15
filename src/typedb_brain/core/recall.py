@@ -154,6 +154,15 @@ class _Scored:
     factors: dict[str, float]
 
 
+def _status(s: _Scored) -> str:
+    """ "stale" or "current" (R-3); a workflow with evidence roles but none from the user adds " unverified" (D-22)."""
+    status = "stale" if s.factors["staleness"] < 1.0 else "current"
+    roles = s.details.evidence_roles
+    if s.details.kind == "learned_workflow" and roles and "user" not in roles:
+        status += " unverified"
+    return status
+
+
 def _ms(start: float) -> float:
     return (time.perf_counter() - start) * 1000.0
 
@@ -480,7 +489,7 @@ class RecallEngine:
                 run.scored[i].details.valid_from,
                 run.scored[i].final,
                 len(run.scored[i].details.content),
-                "stale" if run.scored[i].factors["staleness"] < 1.0 else "current",
+                _status(run.scored[i]),
             )
             for i in run.injected
         )

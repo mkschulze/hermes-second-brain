@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 from typedb.driver import TransactionType, TypeDBDriverException
 
 from ...core.boundary import bindable_key, bindable_text
-from ...core.ports import NoteDetails
+from ...core.ports import NoteDetails, NoteRecord, NoteSummary
 from . import queries
 from .connection import OpenProject
 from .errors import ReadFailed, error_code
@@ -46,7 +46,7 @@ class _Snapshot:
         self._tx = tx
         self._project = project
 
-    def _rows(self, query: str, given: list[dict]) -> list:
+    def _rows(self, query: str, given: list[dict] | None = None) -> list:
         return list(self._tx.query(query, given_rows=given).resolve().as_concept_rows())
 
     def _vector_rows(
@@ -87,6 +87,7 @@ class _Snapshot:
         for row in self._rows(queries.LINK_COUNTS, given):
             links[_value(row, "i")] += 1
         out: dict[str, NoteDetails] = {}
+        roles = self._by_id(queries.NOTE_EVIDENCE, ids, "i", "er")
         for row in self._rows(queries.NOTE_DETAILS, given):
             note_id = _value(row, "i")
             out[note_id] = NoteDetails(
@@ -96,6 +97,7 @@ class _Snapshot:
                 valid_from=_datetime(row, "vf"),
                 last_used_at=_datetime(row, "lu"),
                 link_count=links[note_id],
+                evidence_roles=frozenset(roles.get(note_id, ())),
             )
         return out
 
@@ -107,6 +109,108 @@ class _Snapshot:
             for row in self._rows(query, [{"i": i} for i in wanted]):
                 out.setdefault(_value(row, key), set()).add(_value(row, column))
         return out
+
+    def present(self, note_ids: Sequence[str]) -> set[str]:
+        """Which ids exist; retracted and rejected notes count (R-2)."""
+        return set(self._by_id(queries.NOTE_IDS_PRESENT, note_ids, "i", "i"))
+
+    def origins(self, note_ids: Sequence[str]) -> dict[str, str]:
+        found = self._by_id(queries.NOTE_ORIGINS, note_ids, "i", "o")
+        return {k: min(v) for k, v in found.items()}
+
+    def batch_state(self, batch_key: str) -> tuple[str, int] | None:
+        rows = self._rows(queries.BATCH_STATE_OF, [{"b": bindable_key(batch_key)}])
+        return (_value(rows[0], "st"), _value(rows[0], "at")) if rows else None
+
+    def covered_keys(self, session_id: str) -> frozenset[str]:
+        rows = self._rows(queries.SESSION_COVERAGE, [{"s": bindable_key(session_id)}])
+        return frozenset(_value(r, "k") for r in rows)
+
+    def all_notes(self) -> list[tuple[str, str]]:
+        """(id, kind) of every note, retracted and rejected included."""
+        rows = self._rows(queries.ALL_NOTES)
+        return sorted((_value(r, "i"), r.get("t").get_label()) for r in rows)
+
+    def batch_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for row in self._rows(queries.BATCH_STATES):
+            state = _value(row, "st")
+            counts[state] = counts.get(state, 0) + 1
+        return counts
+
+    def summaries(self, note_ids: Sequence[str]) -> list[NoteSummary]:
+        """One summary per existing note id, by id; status is the exclusion reason or "live"."""
+        ids = sorted({bindable_key(i) for i in note_ids})
+        details, reasons = self.details(ids), self.exclusion_reasons(ids)
+        return [
+            NoteSummary(
+                i,
+                details[i].kind,
+                reasons[i][0] if i in reasons else "live",
+                details[i].valid_from,
+                details[i].content,
+            )
+            for i in ids
+            if i in details
+        ]
+
+    def record(self, note_id: str) -> NoteRecord | None:
+        nid = bindable_key(note_id)
+        found = self.summaries([nid])
+        if not found:
+            return None
+        given = [{"i": nid}]
+        meta = self._rows(queries.NOTE_RECORD, given)[0]
+        review = self._rows(queries.REVIEW_OF, given)
+        retraction = self._rows(queries.RETRACTION_OF, given)
+        links = {
+            (r.get("lt").get_label(), _value(r, "j"))
+            for r in self._rows(queries.NOTE_LINKS, given)
+            if r.get("lt").get_label() != "supersession" and _value(r, "j") != nid
+        }
+        derivations = {
+            (_value(r, "sid"), _value(r, "er"), _value(r, "ev"))
+            for r in self._rows(queries.DERIVATIONS_OF, given)
+        }
+        return NoteRecord(
+            summary=found[0],
+            origin=_value(meta, "o"),
+            recorded_at=_datetime(meta, "ra"),
+            content_hash=_value(meta, "h"),
+            review=(
+                (
+                    _value(review[0], "d"),
+                    _value(review[0], "by"),
+                    _datetime(review[0], "da"),
+                )
+                if review
+                else None
+            ),
+            retraction=(
+                (
+                    _value(retraction[0], "by"),
+                    _datetime(retraction[0], "at"),
+                    _value(retraction[0], "re"),
+                )
+                if retraction
+                else None
+            ),
+            supersedes=tuple(
+                sorted(
+                    {_value(r, "j") for r in self._rows(queries.SUPERSEDES_OF, given)}
+                )
+            ),
+            superseded_by=tuple(
+                sorted(
+                    {
+                        _value(r, "j")
+                        for r in self._rows(queries.SUPERSEDED_BY_OF, given)
+                    }
+                )
+            ),
+            links=tuple(sorted(links)),
+            derivations=tuple(sorted(derivations, key=lambda d: tuple(map(str, d)))),
+        )
 
     def concepts_in(self, text: str) -> list[str]:
         rows = self._rows(queries.CONCEPTS_IN_TEXT, [{"q": bindable_text(text)}])
