@@ -38,11 +38,11 @@
 ### Recall
 
 - [ ] **RECL-01**: Before each model call, `prefetch` returns relevant notes for the current project within a ~2–4k char budget and an internal deadline of ~1.5 s
-- [ ] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
-- [ ] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself approved: not a pending candidate, not rejected, not retracted)
+- [x] **RECL-02**: Recall is hybrid: cosine similarity search + concept keyword match, then 1–2 hop graph expansion from seed notes, fused with RRF
+- [x] **RECL-03**: Recall excludes superseded, retracted and unapproved-candidate notes (a supersession counts only if the newer note is itself approved: not a pending candidate, not rejected, not retracted)
 - [ ] **RECL-04**: Ranking adjusts for recency, link count and staleness (`last_used_at`, touched asynchronously, never in `prefetch`)
 - [ ] **RECL-05**: Recall returns nothing when no note clears an absolute relevance floor, and does not re-inject notes already injected in the session
-- [ ] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected
+- [x] **RECL-06**: Developer can get a recall trace explaining why each note was or wasn't injected
 - [ ] **RECL-07**: Embedding provider is configurable; default is a local fastembed model (text stays on the machine); hosted APIs are opt-in (Phase 3: local default plus refusal of unconfigured hosted providers; the hosted adapter is deferred to a later phase per 03-CONTEXT)
 
 ### Plugin
@@ -135,11 +135,11 @@
 | STOR-07 | Phase 5 | Pending |
 | STOR-08 | Phase 6 | Pending |
 | RECL-01 | Phase 4 | Pending |
-| RECL-02 | Phase 3 | Pending |
-| RECL-03 | Phase 3 | Pending |
+| RECL-02 | Phase 3 | Complete |
+| RECL-03 | Phase 3 | Complete |
 | RECL-04 | Phase 3 | Pending |
 | RECL-05 | Phase 3 | Pending |
-| RECL-06 | Phase 3 | Pending |
+| RECL-06 | Phase 3 | Complete |
 | RECL-07 | Phase 3 | Pending |
 | PLUG-01 | Phase 4 | Pending |
 | PLUG-02 | Phase 4 | Pending |

@@ -83,7 +83,7 @@ Plans:
   3. Developer can get a recall trace that explains, for each candidate note, why it was or was not injected (score components, or the filter that excluded it).
   4. The eval harness runs the dev set (≥100 queries) and reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate, cross-project leaks, injected chars and latency. The cross-project canary (note stored in project A, queried from project B) reports 0 leaks.
   5. The first dev baseline is recorded, and the target hit rate is set from it. The heldout set exists, sealed and never run. It has ≥60 queries, is split by session cluster, and has ≥10 queries per category.
-**Plans**: 7/13 plans executed
+**Plans**: 10/13 plans executed
 
 Plans:
 **Wave 1**
@@ -98,9 +98,9 @@ Plans:
 - [x] 03-07-PLAN.md — Dev fixtures part B: 14 software/agent-tooling clusters, 56 queries
 
 **Wave 3** *(blocked on Wave 2 completion)*
-- [ ] 03-08-PLAN.md — Concept leg, 1-2 hop expansion and trace diagnostics on TypeDB; shape regression after the stats wait; RC-bump runbook entry
-- [ ] 03-09-PLAN.md — Heldout: 80 queries authored out of tree, sealed by MANIFEST.json, never run
-- [ ] 03-10-PLAN.md — Eval runner, seeding, embedding cache, pinned result schema, dev-set balance test, dev-only CLI gate
+- [x] 03-08-PLAN.md — Concept leg, 1-2 hop expansion and trace diagnostics on TypeDB; shape regression after the stats wait; RC-bump runbook entry
+- [x] 03-09-PLAN.md — Heldout: 80 queries authored out of tree, sealed by MANIFEST.json, never run
+- [x] 03-10-PLAN.md — Eval runner, seeding, embedding cache, pinned result schema, dev-set balance test, dev-only CLI gate
 
 **Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 03-11-PLAN.md — Cross-project canary with control (ISOL-03), ablation, floor sweep, one-field overrides
@@ -167,7 +167,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 |-------|----------------|--------|-----------|
 | 1. TypeDB Infrastructure & Driver Facts | 4/4 | Complete    | 2026-12-14 |
 | 2. Safety Kernel & Schema v1 | 6/6 | Complete    | 2026-12-14 |
-| 3. Recall Engine & Dev Baseline | 7/13 | In Progress | - |
+| 3. Recall Engine & Dev Baseline | 10/13 | In Progress | - |
 | 4. Hermes Plugin Read Path | 0/TBD | Not started | - |
 | 5. Extraction & Review | 0/TBD | Not started | - |
 | 6. Hardening & Release Gates | 0/TBD | Not started | - |
