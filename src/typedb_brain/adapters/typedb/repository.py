@@ -9,6 +9,7 @@ import datetime as dtm
 import hashlib
 import logging
 import math
+import re
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -121,8 +122,20 @@ def _canonical_name(name: CleanText) -> str:
 RETRACTED_CONTENT = "[retracted]"
 
 
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def _note_stmt(
-    cfg, note_id, kind, text, valid_from, origin, embedding, external_refs, ra
+    cfg,
+    note_id,
+    kind,
+    text,
+    valid_from,
+    origin,
+    embedding,
+    external_refs,
+    ra,
+    content_hash=None,
 ) -> tuple[str, dict]:
     """Validated query and row of one note insert; add_note and commit share it."""
     note_id = parse_id(note_id)
@@ -132,11 +145,15 @@ def _note_stmt(
     if isinstance(external_refs, str):
         raise TypeError("external_refs must be a sequence of strings")
     refs = sorted({parse_external_ref(r) for r in external_refs})
+    if content_hash is None:
+        content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    elif not isinstance(content_hash, str) or not _SHA256_HEX.fullmatch(content_hash):
+        raise ValueError("content_hash must be 64 lowercase hex characters")
     query = queries.insert_note(kind, None if vec is None else cfg, len(refs))
     row = {
         "i": note_id,
         "c": str(text),
-        "h": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "h": content_hash,
         "vf": vf,
         "ra": ra,
         "o": origin_label,
@@ -245,10 +262,13 @@ class Repository:
         embedding: Sequence[float] | None = None,
         external_refs: Sequence[str] = (),
         recorded_at: dtm.datetime | None = None,
+        content_hash: str | None = None,
     ) -> bool:
         """Insert a note unless note_id exists; True when written.
 
         Notes are immutable afterwards, except retract() (content, embedding; STOR-07) and touch_last_used().
+        content_hash is for JSONL restore only: a retracted note keeps the hash of its original text
+        (D-19, R-2); everywhere else the default is sha256 of the stored text.
         """
         text = ensure_clean(content)
         ra = _utc(recorded_at if recorded_at is not None else self._clock())
@@ -262,6 +282,7 @@ class Repository:
             embedding,
             external_refs,
             ra,
+            content_hash,
         )
         return self._write(lambda q: q(query, [row])) > 0
 

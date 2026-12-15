@@ -17,6 +17,7 @@ from typedb.driver import FileCompression, TransactionType
 
 from ...core.identifiers import (
     Decision,
+    EvidenceRole,
     LinkKind,
     NoteKind,
     Origin,
@@ -28,6 +29,7 @@ from ...infra import pins
 from . import queries
 from .connection import inspect_project
 from .errors import ExportFailed, RestoreFailed, error_code
+from .repository import RETRACTED_CONTENT
 from .values import parse_server_datetime
 
 # src/typedb_brain/adapters/typedb/export.py -> the repository root; never the current directory
@@ -311,6 +313,10 @@ def read_jsonl_header(path: Path) -> dict:
     return header
 
 
+# extraction_batch and batch_session are deliberately not exported: they are progress markers, a
+# restored database re-extracts idempotently by note id, and they are not in COUNTED_TYPES.
+
+
 def _dt(text):
     return parse_server_datetime(text)
 
@@ -327,6 +333,11 @@ def _note(repo, clean, r):
         embedding=attrs.get("embedding"),
         external_refs=attrs.get("external_ref", ()),
         recorded_at=_dt(attrs["recorded_at"]),
+        # only a retracted note's hash differs from its stored text (D-19); any other hash is
+        # recomputed from the filtered text, so a masked secret never leaves an unmasked digest
+        content_hash=attrs.get("content_hash")
+        if attrs["content"] == RETRACTED_CONTENT
+        else None,
     )
     if "last_used_at" in attrs:
         repo.touch_last_used(nid, _dt(attrs["last_used_at"]))
@@ -351,6 +362,9 @@ _HANDLERS = {
         source_id=r["source_id"],
         extraction_version=r.get("extraction_version"),
         model_id=r.get("model_id"),
+        evidence_role=EvidenceRole(r["evidence_role"])
+        if "evidence_role" in r
+        else None,
     ),
     "link": lambda repo, clean, r: repo.add_link(
         LinkKind(r["kind"]),
