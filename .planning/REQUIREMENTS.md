@@ -73,7 +73,7 @@
 
 - [x] **EVAL-01**: An eval harness reports per-category hit@k, MRR, injected-irrelevant rate, empty-correct rate, stale-leak rate and cross-project leaks (must be 0), plus injected chars and latency
 - [x] **EVAL-02**: A dev set (≥100 queries) and a heldout set (≥60, split by session cluster, ≥10 per category) exist; the target hit rate is set after the first dev baseline
-- [ ] **EVAL-03**: The heldout set runs only via a command needing explicit confirmation and logs each run; before it, dev result vs threshold, weakest categories and predicted pass/fail are reported and the user confirms
+- [x] **EVAL-03**: The heldout set runs only via a command needing explicit confirmation and logs each run; before it, dev result vs threshold, weakest categories and predicted pass/fail are reported and the user confirms
 - [x] **EVAL-04**: Fault drills pass: TypeDB killed mid-session, embedder hung, extractor raising — turn latency unchanged
 - [ ] **EVAL-05**: User runs Hermes with `typedb_brain` in real sessions and it correctly recalls facts from earlier sessions (daily-driver period)
 - [ ] **EVAL-06**: A tagged release is installable via `hermes plugins install … --ref <sha>`, with a README stating the data flow (hosted extraction) and the embedding model license
@@ -158,7 +158,7 @@
 | REVW-04 | Phase 5 | Complete |
 | EVAL-01 | Phase 3 | Complete |
 | EVAL-02 | Phase 3 | Complete |
-| EVAL-03 | Phase 6 | Pending |
+| EVAL-03 | Phase 6 | Complete |
 | EVAL-04 | Phase 6 | Complete |
 | EVAL-05 | Phase 6 | Pending |
 | EVAL-06 | Phase 6 | Pending |
