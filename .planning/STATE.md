@@ -90,12 +90,21 @@ None yet.
 
 ### Blockers/Concerns
 
+- [Phase 6]: A stray empty test database `test_eval0530b8f2a37a` is left on the brain server from an aborted orchestrator run (no test failed on it). Drop it via the project driver when convenient.
 - [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
 - [Phase 6]: Writer: a turn whose write always times out (`CXN39`) blocks the queue head (IN-09); e2e scratch `.env` kept by pytest basetemp retention (IN-05); real `hermes update` over an installed plugin and a real container-stop latency check (F-A accepted, SC4/PLUG-03 amended); re-run `scripts/hermes-install-rehearsal` at the release HEAD.
 - [Phase 6]: Phase 5 follow-ups (05-SECURITY.md): HNSW GC check after redacting retract; retention/replay for spool `failed/`; `is_masked` in pipeline `_clean`; `_ctx` recheck in extract path; sync_turn try/except; shutdown drain budget; oversized-turn LLM bound; rehearsal cleanup race. Real-model extraction/supersede precision watched in the daily-driver period.
 - [Deploy]: schema v3 — export, then `brain migrate <slug>` on every existing project database before using the Phase 5 plugin (memory stays off with a notice until then).
+
+## Deferred Verification
+
+| Phase | State | Resume |
+|-------|-------|--------|
+| 6 | verification_deferred_human | /gsd-verify-work 6 |
+
+Phase 6 is fully executed and released as tag v0.1.0 (cc584a9); verification is human_needed (06-VERIFICATION.md, 06-UAT.md): EVAL-05 daily-driver period, and the v0.1.1 / fail-closed-latch decision. main carries the review fixes WR-01..WR-06 beyond the tag.
 
 ## Deferred Items
 
