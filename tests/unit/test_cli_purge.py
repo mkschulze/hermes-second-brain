@@ -244,3 +244,26 @@ def test_a_spool_only_purge_leaves_the_database_alone(monkeypatch, tmp_path, cap
     for key in ("job", "other"):
         assert "[purged]" in files[key].read_text()
         assert not purge.file_contains(files[key], ANT)
+
+
+def test_an_existing_default_root_that_is_not_scanned_is_warned_about(
+    tmp_path, monkeypatch
+):
+    home, exports = tmp_path / "home", tmp_path / "exports"
+    spool_default = home / "plugin-data" / "typedb_brain"
+    spool_default.mkdir(parents=True)
+    exports.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setattr(purge, "DEFAULT_EXPORT_ROOT", exports)
+    other = tmp_path / "other"
+    warnings = []
+    purge._warn_unscanned_defaults([other], [other], warnings.append)
+    assert len(warnings) == 2
+    assert str(spool_default) in warnings[0] and "--spool-root" in warnings[0]
+    assert str(exports) in warnings[1] and "--export-root" in warnings[1]
+    warnings.clear()
+    purge._warn_unscanned_defaults([spool_default], [exports], warnings.append)
+    assert warnings == []
+    exports.rmdir()  # a default that does not exist is nothing to warn about
+    purge._warn_unscanned_defaults([spool_default], [other], warnings.append)
+    assert warnings == []

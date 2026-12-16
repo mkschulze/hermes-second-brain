@@ -102,14 +102,16 @@ def _parser() -> argparse.ArgumentParser:
         "--export-root",
         type=Path,
         action="append",
-        help="where the clean export is written (default: ~/.local/share/typedb-brain/exports)",
+        help="export directory to scan and clean; the first one receives the clean export (repeatable). "
+        "Replaces the default ~/.local/share/typedb-brain/exports",
     )
     purge.add_argument(
         "--spool-root",
         type=Path,
         action="append",
         metavar="DIR",
-        help="extraction spool to scan and clean (repeatable; default: HERMES_HOME/plugin-data/typedb_brain)",
+        help="extraction spool to scan and clean (repeatable). "
+        "Replaces the default HERMES_HOME/plugin-data/typedb_brain",
     )
     purge.add_argument(
         "--rebuild",

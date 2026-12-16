@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ..adapters.typedb.connection import inspect_project, open_project
 from ..adapters.typedb.errors import BrainError, error_code
-from ..adapters.typedb.export import export_project, read_manifest
+from ..adapters.typedb.export import DEFAULT_EXPORT_ROOT, export_project, read_manifest
 from ..adapters.typedb.incident import PURGED_TEXT, find_matches, purge_in_place
 from ..adapters.typedb.lifecycle import drop_project_db, restore_project_db
 from ..core.boundary import bindable_text
@@ -114,6 +114,22 @@ def default_spool_roots() -> list[Path]:
 
 def _uniq(roots) -> list[Path]:
     return list(dict.fromkeys(Path(r).expanduser().resolve() for r in roots))
+
+
+def _warn_unscanned_defaults(
+    spool_roots: list[Path], export_roots: list[Path], warn
+) -> None:
+    """--spool-root/--export-root replace the defaults: never skip an existing default silently (WR-02)."""
+    for label, default, scanned in (
+        ("spool", default_spool_roots(), spool_roots),
+        ("export", [DEFAULT_EXPORT_ROOT], export_roots),
+    ):
+        for d in _uniq(default):
+            if d.exists() and d not in scanned:
+                warn(
+                    f"warning: the default {label} directory {d} exists and is NOT scanned; "
+                    f"pass it as --{label}-root to include it"
+                )
 
 
 def _spool_hits(roots: list[Path], value: str, warn) -> list[SpoolFile]:
@@ -268,6 +284,7 @@ def run(
         return 1
     spool_roots = _uniq(default_spool_roots() if spool_roots is None else spool_roots)
     export_scan = _uniq(export_roots)
+    _warn_unscanned_defaults(spool_roots, export_scan, warn)
     for r in spool_roots:
         say(f"scanning spool: {r}")
     for r in export_scan:
