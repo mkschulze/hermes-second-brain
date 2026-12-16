@@ -6,6 +6,8 @@ have masked and then prove that audit-secrets and purge find it.
 """
 
 import datetime as dtm
+import json
+from pathlib import Path
 
 from typedb_brain.adapters.typedb import repository
 from typedb_brain.core.canon import canon_concept
@@ -81,3 +83,73 @@ def seed_incident(repo, value: str) -> dict[str, str]:
         )
     }
     return ids | {"episode": "e_val", "episode_clean": "e_clean", "concept": concept}
+
+
+def _job_text(job_id: str, project: str, text: str) -> str:
+    """A job file in the Spool.write line format, with text written as given (no filter)."""
+    head = {
+        "job_id": job_id,
+        "kind": "window",
+        "project": project,
+        "session_id": "s1",
+        "version": "extract_v1",
+        "captured_at": _T.isoformat(),
+        "mirror": None,
+    }
+    turn = {
+        "index": 0,
+        "role": "user",
+        "text": text,
+        "key": "k" + job_id[3:9],
+        "untrusted": False,
+    }
+    return "\n".join(json.dumps(x, ensure_ascii=False) for x in (head, turn)) + "\n"
+
+
+def write_spool_fixture(root: Path, project: str, value: str) -> dict[str, Path]:
+    """A spool root holding value: this project's job, another project's job (upper case), a failed
+    job and a temp file, plus one clean job. Keys: job, other, failed, tmp, clean."""
+    ids = {
+        k: "xb-" + c * 40
+        for k, c in zip(("job", "other", "failed", "tmp", "clean"), "abcdf")
+    }
+    plan = {
+        "job": ("jobs", f"{ids['job']}.jsonl", project, "said " + value),
+        "other": (
+            "jobs",
+            f"{ids['other']}.jsonl",
+            "elsewhere",
+            "said " + value.upper(),
+        ),
+        "failed": ("failed", f"{ids['failed']}.jsonl", project, "said " + value),
+        "tmp": (
+            "jobs",
+            f".{ids['tmp']}.jsonl.{'e' * 32}.tmp",
+            project,
+            "said " + value,
+        ),
+        "clean": ("jobs", f"{ids['clean']}.jsonl", project, "nothing to see"),
+    }
+    out = {}
+    for key, (area, name, owner, text) in plan.items():
+        d = Path(root) / area
+        d.mkdir(parents=True, exist_ok=True)
+        d.chmod(0o700)
+        out[key] = d / name
+        out[key].write_text(_job_text(ids[key], owner, text), encoding="utf-8")
+        out[key].chmod(0o600)
+    return out
+
+
+def write_foreign_export(export_root: Path, value: str) -> Path:
+    """An export directory of another project whose data.jsonl holds value."""
+    d = Path(export_root) / "test_other-20261201T000000000000Z"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "data.jsonl").write_text(
+        json.dumps({"format": "typedb-brain-jsonl/1"})
+        + "\n"
+        + json.dumps({"content": "x " + value})
+        + "\n",
+        encoding="utf-8",
+    )
+    return d

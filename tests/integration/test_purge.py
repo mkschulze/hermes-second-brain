@@ -6,7 +6,12 @@ a fake no-echo prompt and a scripted confirmation; stdout and stderr must never 
 
 import pytest
 from conftest import TEST_NAMING
-from past_filter import past_the_filter, seed_incident
+from past_filter import (
+    past_the_filter,
+    seed_incident,
+    write_foreign_export,
+    write_spool_fixture,
+)
 from secret_corpus import ANT, leaked
 
 from typedb_brain import cli
@@ -16,6 +21,7 @@ from typedb_brain.adapters.typedb.errors import RestoreFailed
 from typedb_brain.adapters.typedb.export import read_manifest
 from typedb_brain.adapters.typedb.incident import find_matches, read_texts
 from typedb_brain.cli import purge as purge_cmd
+from typedb_brain.extraction.spool import Spool, scan_files
 
 pytestmark = pytest.mark.integration
 
@@ -42,13 +48,18 @@ def note_contents(db):
 
 
 def purge(settings, slug, root, capsys, *, answer=None, extra=(), value=VALUE):
-    """Run brain purge; returns (exit code, stdout + stderr). input_fn defaults to the slug."""
+    """Run brain purge; returns (exit code, stdout, stderr, prompts). input_fn defaults to the slug.
+
+    The spool root is always a temp directory next to the export root, never the real Hermes home.
+    """
     asked = []
 
     def input_fn(prompt):
         asked.append(prompt)
         return slug if answer is None else answer
 
+    if "--spool-root" not in extra:
+        extra = (*extra, "--spool-root", str(root.parent / "spool"))
     code = cli.main(
         ["purge", slug, "--export-root", str(root), *extra],
         naming=TEST_NAMING,
@@ -204,3 +215,59 @@ def test_a_failed_drop_keeps_the_database_and_names_the_way_on(
     assert str(export_dir) in err
     meta = inspect_project(driver, TEST_NAMING, seeded)
     assert find_matches(driver, meta, VALUE).empty  # the in-place delete is done
+
+
+def test_purge_cleans_the_spool_and_old_exports_and_keeps_other_projects(
+    driver, settings, db, repo, project_slug, tmp_path, capsys, monkeypatch
+):
+    slug = project_slug
+    exports, spool = tmp_path / "exports", tmp_path / "spool"
+    past_the_filter(monkeypatch)
+
+    def export():
+        code = cli.main(
+            ["export", slug, "--out", str(exports)],
+            naming=TEST_NAMING,
+            settings=settings,
+        )
+        assert code == 0
+        return set(exports_in(exports))
+
+    older = export()  # before the value existed
+    seed_incident(repo, VALUE)
+    holding = export() - older  # the value is in it
+    (older_dir,) = older
+    (holding_dir,) = holding
+    foreign = write_foreign_export(exports, VALUE)
+    files = write_spool_fixture(spool, slug, VALUE)
+    clean_bytes = files["clean"].read_bytes()
+    capsys.readouterr()
+
+    code, out, err, asked = purge(
+        settings, slug, exports, capsys, extra=("--spool-root", str(spool))
+    )
+
+    assert code == 0, err
+    assert len(asked) == 1
+    hits = [files[k] for k in ("job", "other", "failed", "tmp")]
+    for path in (*hits, holding_dir, foreign):  # the preview names paths only
+        assert str(path) in out
+    assert str(files["clean"]) not in out and str(older_dir) not in out
+    assert str(spool) in out and str(exports) in out
+    assert not holding_dir.exists() and older_dir.exists() and foreign.exists()
+    assert str(foreign) in out and "run brain purge for that project" in out
+    assert not files["failed"].exists() and not files["tmp"].exists()
+    spool_view = Spool(spool)
+    for key in ("job", "other"):  # readable pending jobs are rewritten, never deleted
+        assert files[key].exists()
+        assert "[purged]" in files[key].read_text()
+        assert not purge_cmd.file_contains(files[key], VALUE)
+        assert spool_view.load(files[key].stem) is not None
+    assert files["clean"].read_bytes() == clean_bytes
+    new = set(exports_in(exports)) - {older_dir, foreign}
+    assert len(new) == 1  # the clean export of this purge
+    (new_dir,) = new
+    assert not purge_cmd.file_contains(new_dir / "data.jsonl", VALUE)
+    assert not any(
+        purge_cmd.file_contains(f.path, VALUE) for f in scan_files(spool)
+    )  # the re-scan the command does itself

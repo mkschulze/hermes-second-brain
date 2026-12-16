@@ -1,4 +1,4 @@
-"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes, audit-secrets, purge.
+"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes, audit-secrets, purge, spool.
 
 purge reads the value only from a no-echo prompt (secret_fn, default getpass.getpass), before any connection.
 """
@@ -36,6 +36,7 @@ from ..infra.provision import ProvisionError, read_env_file
 from ..infra.settings import Settings, SettingsError, connect
 from . import notes as _notes
 from . import purge as _purge
+from . import spool as _spool
 
 _ENV_FILE = Path(".env")
 _ENV_PREFIX = "TYPEDB_BRAIN_"
@@ -104,9 +105,33 @@ def _parser() -> argparse.ArgumentParser:
         help="where the clean export is written (default: ~/.local/share/typedb-brain/exports)",
     )
     purge.add_argument(
+        "--spool-root",
+        type=Path,
+        action="append",
+        metavar="DIR",
+        help="extraction spool to scan and clean (repeatable; default: HERMES_HOME/plugin-data/typedb_brain)",
+    )
+    purge.add_argument(
         "--rebuild",
         action="store_true",
         help="export, drop and restore even if nothing is found (an earlier purge stopped before its rebuild)",
+    )
+    spool = sub.add_parser(
+        "spool",
+        help="extraction spool counts; --retry re-queues this project's failed jobs (never deletes)",
+    )
+    spool.add_argument("slug", type=parse_slug)
+    spool.add_argument(
+        "--spool-root",
+        type=Path,
+        action="append",
+        metavar="DIR",
+        help="spool to inspect (repeatable; default: HERMES_HOME/plugin-data/typedb_brain)",
+    )
+    spool.add_argument(
+        "--retry",
+        action="store_true",
+        help="re-queue this project's failed jobs (resets a window job's batch to pending)",
     )
     review = sub.add_parser(
         "review", help="walk the pending candidates: accept, reject, skip, quit"
@@ -276,6 +301,21 @@ def _curate(driver, args, naming: NamePolicy, embedder, input_fn) -> int:
     )
 
 
+def _spool_retry(driver, args, naming: NamePolicy) -> int:
+    """spool --retry: an existing project only (the version gate); resets batches through a Backend."""
+    meta = inspect_project(driver, naming, args.slug)
+    backend = Backend(
+        driver, open_project(driver, naming, args.slug, embedding=meta.embedding)
+    )
+    return _spool.run(
+        args.slug,
+        args.spool_root or _purge.default_spool_roots(),
+        retry=True,
+        backend=backend,
+        out=sys.stdout,
+    )
+
+
 def _audit(driver, args, naming: NamePolicy) -> int:
     """One line per finding: field, record id, pattern kinds. Never the value (D-13)."""
     meta = inspect_project(driver, naming, args.slug)
@@ -322,6 +362,14 @@ def main(
             parser.error(str(e))
     driver = None
     try:
+        if args.command == "spool" and not args.retry:  # no settings, no connection
+            return _spool.run(
+                args.slug,
+                args.spool_root or _purge.default_spool_roots(),
+                retry=False,
+                backend=None,
+                out=sys.stdout,
+            )
         value = _purge.read_value(secret_fn) if args.command == "purge" else None
         driver = connect(settings if settings is not None else _settings(args.env_file))
         if args.command == "purge":
@@ -332,10 +380,13 @@ def main(
                 value,
                 input_fn=input_fn,
                 export_roots=args.export_root or [DEFAULT_EXPORT_ROOT],
+                spool_roots=args.spool_root or _purge.default_spool_roots(),
                 rebuild=args.rebuild,
                 out=sys.stdout,
                 err=sys.stderr,
             )
+        if args.command == "spool":  # --retry
+            return _spool_retry(driver, args, naming)
         if args.command in ("status", "review", "notes"):
             return _curate(driver, args, naming, embedder, input_fn)
         if args.command == "audit-secrets":
