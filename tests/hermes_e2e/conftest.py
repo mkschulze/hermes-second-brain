@@ -100,6 +100,14 @@ def e2e_project(driver, fresh_slug, gemma):
     )
 
 
+@pytest.fixture(autouse=True)
+def _drop_scratch_env(tmp_path):
+    """pytest keeps the last tmp_path trees: no .env with the brain password may outlive its test (H-2)."""
+    yield
+    for env in tmp_path.rglob(".env"):
+        env.unlink(missing_ok=True)
+
+
 @pytest.fixture
 def llm():
     server = FixtureLLM()
@@ -131,6 +139,9 @@ def make_home(
     a dict ({"base_url": ...}) switches it on and routes auxiliary.typedb_brain_extraction to that server.
     Calling it again for the same tmp_path reuses the home (its plugin-data and spool survive).
     """
+    # the password written below belongs to the local brain server and goes only to loopback (H-2)
+    assert settings.address == "127.0.0.1:1760", settings.address
+    assert address.startswith("127.0.0.1:"), address
     home = tmp_path / "hermes-home"
     (home / "plugins").mkdir(parents=True, exist_ok=True)
     if not (home / "plugins" / "typedb_brain").is_symlink():

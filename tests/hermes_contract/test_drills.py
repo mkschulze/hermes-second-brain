@@ -11,6 +11,11 @@ import threading
 import time
 
 import pytest
+from fake_llm import RecordedLlm
+
+from typedb_brain.adapters.typedb.errors import ReadFailed
+
+from .test_extraction_hooks import conversation, jobs, llm_provider, wait_for
 
 pytestmark = pytest.mark.hermes
 
@@ -60,10 +65,12 @@ def embed_before_recall(h) -> None:
     h.fake.recall = go
 
 
-def hang(embedder, name, release):
+def hang(embedder, name, release, entered=None):
     """Replace one embedder method on the loaded instance with one that waits for `release`; returns the undo."""
 
     def blocked(*a, **k):
+        if entered is not None:
+            entered.set()
         release.wait(30)
         raise RuntimeError("released")
 
@@ -111,4 +118,70 @@ def test_hung_embedder_costs_one_bounded_stall(make):
     undo()
     h.advance(31)
     assert recalls(h, "recovered")
+    h.manager.shutdown_all()
+
+
+def hook_seconds(fn, *a) -> float:
+    start = time.monotonic()
+    fn(*a)
+    return time.monotonic() - start
+
+
+def test_raising_extractor_leaves_turns_unchanged(make, caplog):
+    caplog.set_level("DEBUG")
+    llm = RecordedLlm(lambda **kw: RuntimeError("drill-boom"))
+    h = make(make_llm=lambda: llm)
+    turn_seconds(h, QUERY, "warm")
+    base = turns(h, "b")
+    fault, hooks = [], []
+    for i in range(TURNS):
+        if i == 3:
+            hooks.append(hook_seconds(h.manager.on_session_end, conversation()))
+        if i == 6:
+            hooks.append(hook_seconds(h.manager.on_pre_compress, conversation()))
+        fault.append(turn_seconds(h, QUERY, f"f{i}"))
+    wait_for(lambda: llm.calls, "the raising extractor")
+    assert_unchanged(base, fault, stalls=0)
+    assert max(hooks) <= MARGIN_S, hooks
+    assert hook_seconds(h.manager.shutdown_all) < 4.0
+    assert jobs(h)  # the failed extraction stays spooled
+    assert "drill-boom" not in caplog.text
+
+
+def test_hung_extraction_embedding_leaves_turns_unchanged(make):
+    h, _ = llm_provider(make)
+    release, entered = threading.Event(), threading.Event()
+    try:
+        turn_seconds(h, QUERY, "warm")
+        base = turns(h, "b")
+        hang(h.provider._embedder, "embed_documents", release, entered)
+        fault = []
+        for i in range(TURNS):
+            if i == 3:
+                h.manager.on_session_end(conversation())
+            fault.append(turn_seconds(h, QUERY, f"f{i}"))
+        wait_for(entered.is_set, "the extraction to reach the hung embedder")
+        assert_unchanged(base, fault, stalls=0)
+        assert hook_seconds(h.manager.shutdown_all) < 4.0
+    finally:
+        release.set()
+
+
+def test_killed_typedb_costs_at_most_one_stall_then_recovers(make):
+    h = make(retry_max_s=0.05)
+    base = turns(h, "b")
+    h.fake.exc = ReadFailed("CXN04")
+    h.factory.open_exc = ReadFailed("CXN04")
+    h.fake.store_fail_code = "CXN04"
+    h.fake.store_fail_n = 10**6
+    fault = turns(h, "f")
+    assert_unchanged(base, fault, stalls=1)
+    assert not any(recalls(h, f"down{i}") for i in range(3))
+    h.fake.exc = h.factory.open_exc = None
+    h.fake.store_fail_n = 0
+    h.advance(31)
+    assert recalls(h, "recovered")
+    wait_for(
+        lambda: len(h.fake.episodes) == 2 * TURNS, "every queued turn to be stored"
+    )
     h.manager.shutdown_all()
