@@ -10,10 +10,10 @@ Long-term memory for [Hermes Agent](https://github.com/NousResearch/hermes-agent
 
 ## Install
 
-The release is tag `v0.1.0` (pyproject 0.1.0, built on the TypeDB 3.16 release candidate). The repository has no remote, so it installs from a `file://` URL of the local checkout:
+The release is tag `v0.1.1` (pyproject 0.1.1, built on the TypeDB 3.16 release candidate). The repository has no remote, so it installs from a `file://` URL of the local checkout:
 
 ```bash
-hermes plugins install "file:///Users/cell/dev_local/hermes-second-brain#src/typedb_brain" --ref "$(git -C /Users/cell/dev_local/hermes-second-brain rev-parse 'v0.1.0^{commit}')" --enable --yes-deps
+hermes plugins install "file:///Users/cell/dev_local/hermes-second-brain#src/typedb_brain" --ref "$(git -C /Users/cell/dev_local/hermes-second-brain rev-parse 'v0.1.1^{commit}')" --enable --yes-deps
 ```
 
 `--ref` takes only a full 40-character commit SHA. Tags, branches and short SHAs are rejected, which is why the tag is resolved with `^{commit}`.
