@@ -72,6 +72,79 @@ def _atomic_write(path: Path, data: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def read_header(path: Path) -> dict | None:
+    """The first line of a spool file as a JSON object; None when it cannot be read or parsed."""
+    try:
+        with Path(path).open(encoding="utf-8") as f:
+            head = json.loads(f.readline())
+    except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
+        return None
+    return head if isinstance(head, dict) else None
+
+
+@dataclass(frozen=True)
+class SpoolFile:
+    path: Path
+    area: str  # "jobs" | "failed" | "ledger"
+    kind: str  # "job" | "tmp"
+    header: dict | None
+
+    @property
+    def project(self) -> str | None:
+        p = (self.header or {}).get("project")
+        return p if isinstance(p, str) else None
+
+
+def scan_files(root: Path) -> list[SpoolFile]:
+    """Every job file and orphan temp file under jobs/, failed/ and ledger/, sorted by path; read only."""
+    found = []
+    for area in ("jobs", "failed", "ledger"):
+        d = Path(root) / area
+        if not d.is_dir():
+            continue
+        for p in d.iterdir():
+            if p.suffix == ".jsonl" and _JOB_ID.fullmatch(p.stem):
+                kind = "job"
+            elif p.name.startswith(".") and p.suffix == ".tmp":
+                kind = "tmp"
+            else:  # ledger json and anything foreign
+                continue
+            found.append(SpoolFile(p, area, kind, read_header(p)))
+    return sorted(found, key=lambda f: f.path)
+
+
+def scrub_job(path: Path, value: str, placeholder: str) -> None:
+    """Rewrite a job file with every case-insensitive copy of value in its turn and mirror texts replaced.
+
+    Header, job_id and every other field stay, so the job still loads. ValueError when the file is
+    not a job (nothing is written); OSError when it cannot be read or written.
+    """
+    pattern = re.compile(re.escape(value), re.IGNORECASE)
+
+    def sub(text):
+        return (
+            pattern.sub(lambda _: placeholder, text) if isinstance(text, str) else text
+        )
+
+    try:
+        head, *turns = (
+            json.loads(line) for line in Path(path).read_text("utf-8").splitlines()
+        )
+    except ValueError as e:  # empty file: unpack error
+        raise ValueError("not a job file") from e
+    if not isinstance(head, dict) or not all(isinstance(t, dict) for t in turns):
+        raise ValueError("not a job file")
+    mirror = head.get("mirror")
+    for holder, keys in ((mirror, ("content", "previous_content")),) + tuple(
+        (t, ("text",)) for t in turns
+    ):
+        for k in keys:
+            if isinstance(holder, dict) and k in holder:
+                holder[k] = sub(holder[k])
+    lines = [json.dumps(x, ensure_ascii=False) for x in (head, *turns)]
+    _atomic_write(Path(path), "\n".join(lines) + "\n")
+
+
 class Spool:
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
@@ -171,11 +244,8 @@ class Spool:
     @staticmethod
     def _project_of(path: Path) -> str | None:
         """The project in a job file's header line; None when it cannot be read."""
-        try:
-            with path.open(encoding="utf-8") as f:
-                return str(json.loads(f.readline())["project"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        head = read_header(path)
+        return str(head["project"]) if head and "project" in head else None
 
     def pending(self, project: str | None = None) -> list[str]:
         """Job ids, oldest first; temporary files are ignored. With `project`, other projects' jobs and
@@ -216,8 +286,24 @@ class Spool:
         (self._root / "jobs" / f"{_check_id(job.job_id)}.jsonl").unlink(missing_ok=True)
 
     def quarantine(self, job_id: str) -> None:
-        """Move a job that can no longer succeed to failed/: kept for inspection, never retried, never deleted."""
+        """Move a job that can no longer succeed to failed/: kept for inspection, retried only by
+        `brain spool --retry`, never deleted here."""
         name = f"{_check_id(job_id)}.jsonl"
         src = self._root / "jobs" / name
         if src.exists():
             os.replace(src, self._dir("failed") / name)
+
+    def requeue(self, job_id: str) -> bool:
+        """Inverse of quarantine: failed/X back to jobs/X. False when failed/X is absent or jobs/X
+        exists (a pending job is never overwritten). Never deletes."""
+        name = f"{_check_id(job_id)}.jsonl"
+        src = self._root / "failed" / name
+        dst = self._root / "jobs" / name
+        if not src.exists() or dst.exists():
+            return False
+        try:
+            # shortcut: exists-then-replace can race a writer of the same id; a single-user CLI, fine
+            os.replace(src, self._dir("jobs") / name)
+        except FileNotFoundError:
+            return False
+        return True

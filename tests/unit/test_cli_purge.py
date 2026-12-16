@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from past_filter import write_foreign_export, write_spool_fixture
 from secret_corpus import ANT, leaked
 
 from typedb_brain import cli
@@ -57,8 +58,11 @@ def test_purge_help_lists_options_and_no_positional_value(capsys):
         cli.main(["purge", "--help"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "--export-root" in out and "--rebuild" in out
-    assert "usage: brain purge [-h] [--export-root EXPORT_ROOT] [--rebuild] slug" in out
+    assert "--export-root" in out and "--rebuild" in out and "--spool-root" in out
+    usage = " ".join(out.split("\n\n")[0].split())
+    assert (
+        usage.endswith("slug") and "value" not in usage
+    )  # the value is never an argument
 
 
 FILLER = "filler " * 430
@@ -163,3 +167,80 @@ def test_a_failing_find_carries_no_value(monkeypatch, capsys):
     assert code == 1
     assert "failed (RuntimeError)" in captured.err
     assert not leaked(captured.out + captured.err, ANT)
+
+
+def test_default_spool_roots_follow_hermes_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "h"))
+    assert purge.default_spool_roots() == [
+        tmp_path / "h" / "plugin-data" / "typedb_brain"
+    ]
+    monkeypatch.delenv("HERMES_HOME")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert purge.default_spool_roots() == [
+        tmp_path / ".hermes" / "plugin-data" / "typedb_brain"
+    ]
+
+
+def test_export_hits_split_this_projects_exports_from_other_projects(tmp_path):
+    def export(name, text):
+        d = tmp_path / name
+        d.mkdir()
+        (d / "data.jsonl").write_text(json.dumps({"c": text}) + "\n")
+
+    export("test_foo-20261201T000000000000Z", "has " + ANT)
+    export("test_foo-bar-20261201T000000000001Z", "has " + ANT)  # project foo-bar
+    export("test_foo-20261202T000000000000Z", "clean")
+    (tmp_path / "stray.txt").write_text(ANT)
+    ours, others = purge._export_hits([tmp_path], "test_foo", ANT, print)
+    assert [d.name for d in ours] == ["test_foo-20261201T000000000000Z"]
+    assert [d.name for d in others] == ["test_foo-bar-20261201T000000000001Z"]
+    assert purge._export_hits([tmp_path / "missing"], "test_foo", ANT, print) == (
+        [],
+        [],
+    )
+
+
+def test_a_spool_only_purge_leaves_the_database_alone(monkeypatch, tmp_path, capsys):
+    """The value is only in the spool: files are cleaned, nothing is exported or rebuilt."""
+    monkeypatch.setattr(
+        purge,
+        "inspect_project",
+        lambda *a: SimpleNamespace(embedding=None, db_name="test_p"),
+    )
+    monkeypatch.setattr(purge, "open_project", lambda *a, **k: None)
+    monkeypatch.setattr(
+        purge,
+        "find_matches",
+        lambda *a: SimpleNamespace(blocked=[], empty=True, hits=[], resurrected=[]),
+    )
+
+    def boom(*a, **k):
+        raise AssertionError("the database must not be touched")
+
+    for name in ("export_project", "drop_project_db", "restore_project_db"):
+        monkeypatch.setattr(purge, name, boom)
+    spool = tmp_path / "spool"
+    files = write_spool_fixture(spool, "p", ANT)
+    clean = files["clean"].read_bytes()
+    foreign = write_foreign_export(tmp_path / "exports", ANT)
+
+    code = purge.run(
+        DummyDriver(),
+        PRODUCTION_NAMING,
+        "p",
+        ANT,
+        input_fn=lambda prompt: "p",
+        export_roots=[tmp_path / "exports"],
+        spool_roots=[spool],
+    )
+
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert not leaked(out.out + out.err, ANT)
+    assert str(files["job"]) in out.out and str(foreign) in out.out
+    assert "2 spool jobs rewritten, 2 spool files deleted" in out.out
+    assert not files["failed"].exists() and not files["tmp"].exists()
+    assert foreign.exists() and files["clean"].read_bytes() == clean
+    for key in ("job", "other"):
+        assert "[purged]" in files[key].read_text()
+        assert not purge.file_contains(files[key], ANT)

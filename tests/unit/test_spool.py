@@ -6,12 +6,21 @@ import stat
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from past_filter import write_spool_fixture
 from secret_corpus import ANT, leaked
 
 from typedb_brain.core.secrets import SecretFilter
-from typedb_brain.extraction.spool import Job, MirrorOp, Spool, mirror_job_id
+from typedb_brain.extraction.spool import (
+    Job,
+    MirrorOp,
+    Spool,
+    mirror_job_id,
+    scan_files,
+    scrub_job,
+)
 from typedb_brain.extraction.window import eligible_turns, job_id_for
 
+VALUE = "needle-Value-123"
 FILTER = SecretFilter(exact_values=lambda: ())
 T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
@@ -150,3 +159,80 @@ def test_a_filtered_window_leaves_no_token_on_disk(tmp_path):
     job = Job("xb-" + "1" * 40, "window", "p", "s1", "v", T0, turns)
     path = Spool(tmp_path).write(job)
     assert not leaked(path.read_bytes().decode(), ANT)
+
+
+def test_scan_files_classifies_job_tmp_and_unreadable_files(tmp_path):
+    files = write_spool_fixture(tmp_path, "p", "needle-value-1")
+    bad = tmp_path / "jobs" / ("xb-" + "9" * 40 + ".jsonl")
+    bad.write_text("not json\n")
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / ("1" * 32 + ".json")).write_text('{"keys": []}')
+    (tmp_path / "jobs" / "notes.txt").write_text("x")
+
+    found = {f.path: f for f in scan_files(tmp_path)}
+
+    assert set(found) == {
+        *files.values(),
+        bad,
+    }  # five job/tmp files plus the unreadable one
+    assert [f.path for f in scan_files(tmp_path)] == sorted(found)
+    assert (found[files["job"]].area, found[files["job"]].kind) == ("jobs", "job")
+    assert found[files["job"]].project == "p"
+    assert found[files["other"]].project == "elsewhere"
+    assert (found[files["failed"]].area, found[files["failed"]].kind) == (
+        "failed",
+        "job",
+    )
+    assert found[files["tmp"]].kind == "tmp"
+    assert found[bad].header is None and found[bad].project is None
+    assert scan_files(tmp_path / "missing") == []
+
+
+def test_scrub_job_replaces_every_case_and_keeps_the_job_loadable(tmp_path):
+    spool = Spool(tmp_path)
+    op = MirrorOp(
+        "replace",
+        FILTER.clean("new " + VALUE + " here"),
+        FILTER.clean(VALUE.upper() + " before"),
+    )
+    mirror = Job(
+        mirror_job_id("s1", op, T0), "mirror", "p", "s1", "extract_v1", T0, (), op
+    )
+    window = _job(texts=(f"say {VALUE}", f"also {VALUE.upper()} twice {VALUE}"))
+    for job in (mirror, window):
+        path = spool.write(job)
+        scrub_job(path, VALUE, "[purged]")
+        assert VALUE.casefold() not in path.read_text().casefold()
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        loaded = spool.load(job.job_id)
+        assert loaded is not None and loaded.job_id == job.job_id
+    assert spool.load(mirror.job_id).mirror == MirrorOp(
+        "replace", "new [purged] here", "[purged] before"
+    )
+    assert [t.text for t in spool.load(window.job_id).turns] == [
+        "say [purged]",
+        "also [purged] twice [purged]",
+    ]
+
+
+def test_scrub_job_refuses_a_file_it_cannot_parse(tmp_path):
+    path = tmp_path / "x.jsonl"
+    path.write_text("not json\n")
+    with pytest.raises(ValueError):
+        scrub_job(path, VALUE, "[purged]")
+    assert path.read_text() == "not json\n"
+
+
+def test_requeue_moves_failed_back_and_never_overwrites(tmp_path):
+    spool = Spool(tmp_path)
+    job = _job()
+    spool.write(job)
+    assert spool.requeue(job.job_id) is False  # nothing in failed/
+    spool.quarantine(job.job_id)
+    assert spool.requeue(job.job_id) is True
+    assert spool.load(job.job_id) == job
+    assert not (tmp_path / "failed" / f"{job.job_id}.jsonl").exists()
+    spool.quarantine(job.job_id)
+    spool.write(job)  # the same id is pending again
+    assert spool.requeue(job.job_id) is False
+    assert (tmp_path / "failed" / f"{job.job_id}.jsonl").exists()
