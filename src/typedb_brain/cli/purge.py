@@ -51,7 +51,9 @@ def mask_preview(text: str, value: str) -> str:
         return "[hidden]"
     if len(masked) > _PREVIEW_MAX:
         masked = f"{masked[:_PREVIEW_SIDE]} ... {masked[-_PREVIEW_SIDE:]}"
-        if value.casefold() in masked.casefold():  # the " ... " join can spell a value that has it
+        if (
+            value.casefold() in masked.casefold()
+        ):  # the " ... " join can spell a value that has it
             return "[hidden]"
     return masked
 
