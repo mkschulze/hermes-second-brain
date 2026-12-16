@@ -70,7 +70,24 @@ _ALLOWED_MUTATIONS = {
     "SET_BATCH_STATE",
     "RETRACT_CONTENT",
     "DROP_EMBEDDING",
+    "DELETE_NOTE_RELATIONS",
+    "DELETE_NOTE",
+    "REDACT_TRANSCRIPT",
+    "REDACT_CONCEPT_NAME",
+    "REDACT_DECIDED_BY",
+    "REDACT_RETRACTED_BY",
+    "REDACT_RETRACTION_REASON",
 }
+_PURGE_MUTATIONS = {
+    "DELETE_NOTE_RELATIONS",
+    "DELETE_NOTE",
+    "REDACT_TRANSCRIPT",
+    "REDACT_CONCEPT_NAME",
+    "REDACT_DECIDED_BY",
+    "REDACT_RETRACTED_BY",
+    "REDACT_RETRACTION_REASON",
+}
+_INCIDENT = Path("adapters/typedb/incident.py")
 _NETWORK_MODULES = {"urllib", "http", "socket", "ssl", "httpx", "requests", "aiohttp"}
 _BROAD = {"Exception", "BaseException", "TypeDBDriverException"}
 _SAFE_USES = {"error_code", "type", "isinstance"}
@@ -159,6 +176,19 @@ def test_only_allowed_queries_mutate():
                     offenders.append(f"{rel}:{node.lineno}")
     assert offenders == []
     assert seen == len(_ALLOWED_MUTATIONS)
+
+
+def test_only_the_incident_module_runs_purge_mutations():
+    used = {}
+    for rel, tree in _trees():
+        for node in ast.walk(tree):
+            name = node.id if isinstance(node, ast.Name) else None
+            if isinstance(node, ast.Attribute):
+                name = node.attr
+            if name in _PURGE_MUTATIONS and rel != _QUERIES:
+                used.setdefault(rel, set()).add(name)
+    assert set(used) == {_INCIDENT}
+    assert used[_INCIDENT] == _PURGE_MUTATIONS
 
 
 def test_the_dropped_embedding_attribute_is_the_one_the_schema_defines():
