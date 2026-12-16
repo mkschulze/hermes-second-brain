@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0
 status: completed
 stopped_at: Milestone v1.0 complete and archived
-last_updated: "2026-12-16T23:36:33.936Z"
+last_updated: "2026-12-16T23:46:02.993Z"
 last_activity: 2026-12-16
 last_activity_desc: "Quick task 261216-x2h: released v0.1.1"
-state_head: f9de8a24c703ee66043666446441a7139c4aed8e
+state_head: 3986ae70ac8637aa91958006def2e358835b0e17
 progress:
   total_phases: 6
   completed_phases: 6
@@ -103,6 +103,7 @@ None yet.
 | 2 | README install instructions from public GitHub repo | 2026-12-17 | 109862c | — |
 | 3 | Public README: banner, badges, informal rewrite | 2026-12-17 | cf51530 | — |
 | 4 | License under Apache-2.0 | 2026-12-17 | f9de8a2 | — |
+| 5 | Release v0.1.2 (Apache-2.0) and point README at it | 2026-12-17 | 3986ae7 | — |
 
 ## Deferred Items
 
