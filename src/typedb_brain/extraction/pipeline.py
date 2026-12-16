@@ -38,6 +38,7 @@ from ..core.reconcile import (
     token_guard,
 )
 from ..core.secrets import REDACTED, CleanText, FilterRefused, SecretFilter
+from ..core.tools import is_masked
 from .schema import (
     EXTRACT_INSTRUCTIONS,
     EXTRACT_SCHEMA,
@@ -80,12 +81,14 @@ class Disabled:
 
 
 def _clean(secret_filter: SecretFilter, text: str) -> CleanText | None:
-    """None when the text cannot be vouched for or held a secret: such a draft is dropped, not masked."""
+    """None when the text cannot be vouched for, held a secret or carries a mask: such a draft is dropped.
+
+    A host head...tail mask copied by the model (H-5) is no text worth storing: a secret was in its input."""
     try:
         cleaned = secret_filter.clean(text)
     except FilterRefused:
         return None
-    return None if REDACTED in cleaned else cleaned
+    return None if REDACTED in cleaned or is_masked(cleaned) else cleaned
 
 
 def _concepts(secret_filter: SecretFilter, names: tuple[str, ...]) -> tuple[str, ...]:

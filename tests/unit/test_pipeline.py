@@ -187,6 +187,23 @@ def test_a_masked_concept_is_dropped():
     assert out.plan.notes[0].concepts == ("ruff",)
 
 
+def test_a_host_masked_draft_is_dropped_and_the_rest_survive():
+    masked = note(
+        text="The deploy key is sk-ant...wxyz for staging use.",
+        evidence_turn=2,
+        evidence_quote="database is called hermes_memory_taxon",
+    )
+    out = go(job(), RecordedLlm([reply(masked, PREF)]))
+    assert [n.kind for n in out.plan.notes] == [NoteKind.USER_PREFERENCE]
+    assert "sk-ant" not in repr(out.plan)
+
+
+def test_a_masked_concept_name_is_dropped():
+    n = note(concepts=["sk-ant...wxyz", "Ruff"])
+    out = go(job(), RecordedLlm([reply(n)]))
+    assert out.plan.notes[0].concepts == ("ruff",)
+
+
 def test_the_prompt_holds_no_secret_the_window_held():
     messages = [
         {"role": "user", "content": USER0 + f" My key is {ANT} ok."},
