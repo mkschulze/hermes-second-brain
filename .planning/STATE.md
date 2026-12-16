@@ -2,44 +2,43 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 06
-current_phase_name: Hardening & Release Gates
-status: executing
-stopped_at: Phase 5 complete, ready to plan Phase 6
-last_updated: "2026-12-16T07:33:09.146Z"
+current_phase: 6
+status: completed
+stopped_at: Phase 6 complete — all phases complete
+last_updated: "2026-12-16T22:24:33.822Z"
 last_activity: 2026-12-16
-last_activity_desc: Phase 06 execution started
-state_head: e9c79f55b1da628d47bacf35737b3db3c5efbbd0
+last_activity_desc: Phase 6 complete
+state_head: 58364dd6c5c2c0849feb5d7298da5231c46cf2b9
 progress:
   total_phases: 6
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 52
-  completed_plans: 41
-  percent: 79
+  completed_plans: 52
+  percent: 100
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-12-13)
+See: .planning/PROJECT.md (updated 2026-12-16)
 
 **Core value:** Before every model call, Hermes gets the right prior knowledge for the current project. That knowledge is current and approved, never leaks from another project, and never contains a secret.
-**Current focus:** Phase 06 — Hardening & Release Gates
+**Current focus:** Milestone v1.0 audit and completion
 
 ## Current Position
 
-Phase: 06 (Hardening & Release Gates) — EXECUTING
-Plan: 1 of 11
-Status: Executing Phase 06
-Last activity: 2026-12-16 — Phase 06 execution started
+Phase: 6
+Plan: Not started
+Status: All phases complete
+Last activity: 2026-12-16 — Phase 6 complete
 
-Progress: [████████░░] 79%
+Progress: [██████████] 100%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 41
+- Total plans completed: 52
 - Average duration: -
 - Total execution time: 0.0 hours
 
@@ -52,6 +51,7 @@ Progress: [████████░░] 79%
 | 3 | 13 | - | - |
 | 4 | 8 | - | - |
 | 5 | 10 | - | - |
+| 6 | 11 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: -
@@ -94,17 +94,8 @@ None yet.
 - [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
-- [Phase 6]: Writer: a turn whose write always times out (`CXN39`) blocks the queue head (IN-09); e2e scratch `.env` kept by pytest basetemp retention (IN-05); real `hermes update` over an installed plugin and a real container-stop latency check (F-A accepted, SC4/PLUG-03 amended); re-run `scripts/hermes-install-rehearsal` at the release HEAD.
-- [Phase 6]: Phase 5 follow-ups (05-SECURITY.md): HNSW GC check after redacting retract; retention/replay for spool `failed/`; `is_masked` in pipeline `_clean`; `_ctx` recheck in extract path; sync_turn try/except; shutdown drain budget; oversized-turn LLM bound; rehearsal cleanup race. Real-model extraction/supersede precision watched in the daily-driver period.
+- [Phase 6]: main carries review fixes WR-01..WR-06 beyond tag v0.1.0 (incl. the accepted fail-closed latch). Cut v0.1.1 when convenient: run `scripts/hermes-install-rehearsal` at the new HEAD, then tag. Open for v0.1.1: review info findings IN-01..IN-04, IN-06..IN-08; security residuals R-1 (mask_preview whitespace + casefold) and R-2 (repeat heldout after a failed/killed run).
 - [Deploy]: schema v3 — export, then `brain migrate <slug>` on every existing project database before using the Phase 5 plugin (memory stays off with a notice until then).
-
-## Deferred Verification
-
-| Phase | State | Resume |
-|-------|-------|--------|
-| 6 | verification_deferred_human | /gsd-verify-work 6 |
-
-Phase 6 is fully executed and released as tag v0.1.0 (cc584a9); verification is human_needed (06-VERIFICATION.md, 06-UAT.md): EVAL-05 daily-driver period, and the v0.1.1 / fail-closed-latch decision. main carries the review fixes WR-01..WR-06 beyond the tag.
 
 ## Deferred Items
 
@@ -116,6 +107,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-15T09:00:45.259Z
-Stopped at: Phase 5 complete, ready to plan Phase 6
+Last session: 2026-12-16
+Stopped at: Phase 6 verified (UAT 2/2 passed) — all phases complete, milestone audit next
 Resume file: None

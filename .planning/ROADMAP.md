@@ -23,7 +23,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 3: Recall Engine & Dev Baseline** - Hybrid recall with local embeddings on fixtures, eval harness, first dev baseline sets the target (completed 2026-12-15)
 - [x] **Phase 4: Hermes Plugin Read Path** - `typedb_brain` loads in Hermes v1.0.2, injects fenced recall before every model call, stores turns in the background, never blocks (completed 2026-12-15)
 - [x] **Phase 5: Extraction & Review** - Session knowledge becomes deduplicated notes and links; category-gated review in chat and CLI; agent memory tools (completed 2026-12-15)
-- [ ] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release
+- [x] **Phase 6: Hardening & Release Gates** - Fault drills, `brain purge`, single-use heldout gate, daily-driver period, tagged release (completed 2026-12-16)
 
 ### Phase Details
 
@@ -193,7 +193,7 @@ Plans:
   3. The heldout run is a single-use gate. Its command refuses to run without explicit confirmation and logs every run. Before it runs, the dev result vs the target threshold, the weakest query categories and a predicted pass/fail are reported, and the user explicitly confirms. The heldout result then meets the target hit rate with 0 cross-project leaks.
   4. **Human-verified:** User runs Hermes with `typedb_brain` in real sessions over a daily-driver period, and it correctly recalls facts from earlier sessions.
   5. A tagged release installs into Hermes via `hermes plugins install … --ref <40-char sha>`, so TaxOn can pin it. Its README states the data flow (extraction sends filtered conversation text to Anthropic) and the embedding model license.
-**Plans**: 11/11 plans executed
+**Plans**: 11/11 plans complete
 
 Plans:
 **Wave 1**
@@ -236,4 +236,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
-| 6. Hardening & Release Gates | 11/11 | In Progress | - |
+| 6. Hardening & Release Gates | 11/11 | Complete    | 2026-12-16 |
