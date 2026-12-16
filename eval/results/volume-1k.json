@@ -1,0 +1,70 @@
+{
+  "format": "typedb-brain-volume/1",
+  "date": "2026-12-16",
+  "notes": 1000,
+  "background": 769,
+  "embedder": {
+    "model_id": "google/embeddinggemma-300m",
+    "dim": 768
+  },
+  "config": {
+    "floor": 0.42,
+    "vector_limit": 100
+  },
+  "hit@5": {
+    "value": 0.8265,
+    "interval": [
+      0.7396,
+      0.8888
+    ],
+    "k": 81,
+    "n": 98,
+    "bootstrap_interval": [
+      0.7396,
+      0.9091
+    ]
+  },
+  "latency_ms": {
+    "embed": {
+      "p50": 7.3426,
+      "p95": 11.1459,
+      "max": 12.021
+    },
+    "vector": {
+      "p50": 3.8494,
+      "p95": 4.8307,
+      "max": 5.2206
+    },
+    "concept": {
+      "p50": 1.2816,
+      "p95": 2.2876,
+      "max": 3.4223
+    },
+    "expand": {
+      "p50": 2.5052,
+      "p95": 3.6622,
+      "max": 5.583
+    },
+    "rank": {
+      "p50": 0.0411,
+      "p95": 0.0705,
+      "max": 0.0928
+    },
+    "total": {
+      "p50": 18.4297,
+      "p95": 24.3945,
+      "max": 27.3011
+    }
+  },
+  "canary": {
+    "leaks": 0,
+    "control_ok": true
+  },
+  "typedb": {
+    "image": "typedb/typedb:3.16.0-rc1",
+    "digest": "sha256:48bfd0d2b1be8c516c566b5fc49033c8973495d1a6942b1bb4b93bb0fe4adae7",
+    "server_version": "3.16.0-rc1"
+  },
+  "deadline_ms": 1500,
+  "allowance_ms": 100
+}
