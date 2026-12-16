@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0
 status: completed
 stopped_at: Milestone v1.0 complete and archived
-last_updated: "2026-12-16T22:52:24.916Z"
+last_updated: "2026-12-16T23:21:36.023Z"
 last_activity: 2026-12-16
-last_activity_desc: Quick task 261216-x2h: released v0.1.1
-state_head: a284c8fcbd7737616e98aa44e1a93741f7cb0a21
+last_activity_desc: "Quick task 261216-x2h: released v0.1.1"
+state_head: 109862c03ccfb31ff8ad97e577d109fc7b88d9f5
 progress:
   total_phases: 6
   completed_phases: 6
@@ -100,6 +100,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261216-x2h | Cut release v0.1.1 (rehearsed, tagged a284c8f) | 2026-12-16 | a284c8f | [261216-x2h-cut-release-v0-1-1](./quick/261216-x2h-cut-release-v0-1-1/) |
+| 2 | README install instructions from public GitHub repo | 2026-12-17 | 109862c | — |
 
 ## Deferred Items
 
