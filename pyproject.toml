@@ -3,6 +3,8 @@ name = "typedb-brain"
 version = "0.1.1"
 description = "TypeDB-backed long-term memory for Hermes Agent"
 requires-python = ">=3.11,<3.15"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "fastembed==0.9.1",
     "typedb-driver==3.16.0rc0",

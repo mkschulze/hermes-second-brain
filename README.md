@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/TypeDB-3.16%20RC-4fd1c5" alt="TypeDB 3.16 RC">
   <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/Hermes%20Agent-v1.0.2%2B-6f7ca3" alt="Hermes Agent v1.0.2+"></a>
   <img src="https://img.shields.io/badge/embeddings-local-2ea44f" alt="local embeddings">
-  <img src="https://img.shields.io/badge/license-none%20yet-lightgrey" alt="no license yet">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/mkschulze/hermes-second-brain?color=blue" alt="license: Apache-2.0"></a>
 </p>
 
 A memory plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). It keeps what you worked on as small notes in a TypeDB graph, one database per project. Before each model call it pulls up the notes that matter, so you stop explaining the same thing every session.
@@ -206,6 +206,6 @@ scripts/hermes-install-rehearsal [--advisory]                                 # 
 
 ## License
 
-No license has been granted for this code yet: the repo has no license file. You can read it, but you can't reuse it yet.
+[Apache License 2.0](LICENSE). Use it, fork it, ship it; just keep the license and copyright notices.
 
 The default embedding model, `google/embeddinggemma-300m`, is covered by the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).

@@ -18,7 +18,7 @@ def test_readme_names_the_release_data_flow_licenses_and_commands():
         "memory.extraction",
         "Gemma Terms of Use",
         "google/embeddinggemma-300m",
-        "No license",
+        "Apache License 2.0",
         "brain audit-secrets",
         "brain purge",
         "brain spool",
