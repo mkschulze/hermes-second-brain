@@ -36,7 +36,6 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 ### Active
 
 Next milestone not defined yet (start with `/gsd-new-milestone`). Candidates from the v1.0 audit (`.planning/milestones/v1.0-MILESTONE-AUDIT.md`):
-- [ ] Cut v0.1.1 from main (review fixes WR-01..WR-06, accepted fail-closed latch) after an install rehearsal at the new HEAD
 - [ ] Recall quality on paraphrase and multihop queries (heldout passed on the point estimate only)
 - [ ] Security residuals R-1 (mask_preview whitespace + casefold) and R-2 (repeat heldout after a failed run); open info findings
 
@@ -55,7 +54,7 @@ Next milestone not defined yet (start with `/gsd-new-milestone`). Candidates fro
 
 ## Context
 
-**Current state (v1.0 shipped 2026-12-16):** release tag `v0.1.0` (cc584a9), installable by 40-char SHA from the local `file://` repo; main is ahead with review fixes for v0.1.1. ~10k lines of Python in `src/typedb_brain` (~34k incl. eval, tests, scripts). Stack: Python 3.14, TypeDB 3.16.0-rc1 + driver 3.16.0rc0, fastembed embeddinggemma-300m, Hermes v1.0.2. Heldout passed once (hit@5 0.80 vs 0.7163); daily-driver period confirmed by the user. Known debt: see the v1.0 audit.
+**Current state (v1.0 shipped 2026-12-16):** release tags `v0.1.0` (cc584a9) and `v0.1.1` (a284c8f, review fixes incl. the fail-closed latch), installable by 40-char SHA from the local `file://` repo. ~10k lines of Python in `src/typedb_brain` (~34k incl. eval, tests, scripts). Stack: Python 3.14, TypeDB 3.16.0-rc1 + driver 3.16.0rc0, fastembed embeddinggemma-300m, Hermes v1.0.2. Heldout passed once (hit@5 0.80 vs 0.7163); daily-driver period confirmed by the user. Known debt: see the v1.0 audit.
 
 - Detailed concept and prior decisions in `HANDOFF.md` (2026-12-13).
 - Hermes plugin interface verified against source at 750c82d (Phase 4); the plugin installs into `$HERMES_HOME/plugins/typedb_brain/` and loads on v1.0.3 without reinstall.

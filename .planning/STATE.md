@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v1.0
-milestone_name: Second Brain v1
 status: completed
 stopped_at: Milestone v1.0 complete and archived
-last_updated: "2026-12-16T22:32:30.119Z"
+last_updated: "2026-12-16T22:52:24.916Z"
 last_activity: 2026-12-16
-last_activity_desc: Milestone v1.0 completed and archived
-state_head: 116ea5f54852bdf6a06194a6f17ffd372d80793d
+last_activity_desc: Quick task 261216-x2h: released v0.1.1
+state_head: a284c8fcbd7737616e98aa44e1a93741f7cb0a21
 progress:
   total_phases: 6
   completed_phases: 6
   total_plans: 52
   completed_plans: 52
   percent: 100
+milestone_name: Second Brain v1
 current_phase: 6
 ---
 
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-12-16)
 Phase: Milestone v1.0 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-12-16 — Milestone v1.0 completed and archived
+Last activity: 2026-12-16 — Released v0.1.1 (quick task 261216-x2h)
 
 ## Performance Metrics
 
@@ -92,8 +92,14 @@ None yet.
 - [Phase 6]: Heldout plaintext exists only at ~/.local/share/typedb_brain/heldout/heldout-v1.jsonl (no backup; loss means re-authoring v2). Dev recall weaknesses to watch: injected-irrelevant 0.84, near-domain negative leak 5/7, paraphrase hit@5 0.57.
 - [Roadmap]: Phase 2 criterion 3 says NUL is stored "byte-exact"; the locked behaviour strips NUL from text and rejects it in keys — reword when convenient.
 - [Phase 1]: TypeDB vectors exist only on unmerged PR #8014 (rc0/rc1). Re-run the Phase 1 suite on every RC bump (procedure in docs/driver-facts.md); also re-check the "Invalid credential" text match in provision._login (review IN-04).
-- [Phase 6]: main carries review fixes WR-01..WR-06 beyond tag v0.1.0 (incl. the accepted fail-closed latch). Cut v0.1.1 when convenient: run `scripts/hermes-install-rehearsal` at the new HEAD, then tag. Open for v0.1.1: review info findings IN-01..IN-04, IN-06..IN-08; security residuals R-1 (mask_preview whitespace + casefold) and R-2 (repeat heldout after a failed/killed run).
+- [v0.1.1]: Released 2026-12-16 as tag v0.1.1 (a284c8f, rehearsed). Still open: review info findings IN-01..IN-04, IN-06..IN-08; security residuals R-1 (mask_preview whitespace + casefold) and R-2 (repeat heldout after a failed/killed run). TaxOn moves its pin with `--force --ref` when ready.
 - [Deploy]: schema v3 — export, then `brain migrate <slug>` on every existing project database before using the Phase 5 plugin (memory stays off with a notice until then).
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261216-x2h | Cut release v0.1.1 (rehearsed, tagged a284c8f) | 2026-12-16 | a284c8f | [261216-x2h-cut-release-v0-1-1](./quick/261216-x2h-cut-release-v0-1-1/) |
 
 ## Deferred Items
 
