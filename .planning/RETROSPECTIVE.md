@@ -57,7 +57,7 @@
 
 | Milestone | Tests | Coverage | Zero-Dep Additions |
 |-----------|-------|----------|-------------------|
-| v1.0 | 1089 unit, 331 contract, 266 integration | not measured | Phases 2-6 added no runtime dependency |
+| v1.0 | 1089 unit, 331 contract, 266 integration | not measured | Runtime deps: typedb-driver, fastembed (Phase 3) |
 
 ### Top Lessons (Verified Across Milestones)
 
