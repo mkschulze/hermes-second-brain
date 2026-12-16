@@ -23,3 +23,30 @@ def test_recall_policy_and_shape_tests_are_must_pass_after_the_switch():
     ):
         assert text.index(name) > switch
     assert "roll back" in text
+
+
+PURGE = Path(__file__).resolve().parents[2] / "docs" / "runbooks" / "purge.md"
+
+
+def test_purge_runbook_order_and_content():
+    text = PURGE.read_text()
+    assert (
+        text.index("Stop")
+        < text.index("brain audit-secrets")
+        < text.index("brain purge")
+        < text.index("rotate")
+    )
+    for needle in (
+        "--rebuild",
+        "brain restore",
+        "--spool-root",
+        "state.db",
+        "Time Machine",
+        "Docker volume",
+        "brain notes retract",
+        "8 characters",
+        "brain spool",
+        "--retry",
+        "only command that deletes knowledge",
+    ):
+        assert needle in text, needle
