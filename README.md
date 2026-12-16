@@ -1,73 +1,107 @@
-# typedb_brain
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="typedb_brain: long-term memory for Hermes Agent" width="100%">
+</p>
 
-Long-term memory for [Hermes Agent](https://github.com/NousResearch/hermes-agent), stored as a linked knowledge graph in TypeDB. It is a Hermes memory provider plugin: before each model call it recalls the notes that fit the current project, and after each turn it stores the turn in the background. Each project gets its own database, so one project's memory never shows up in another.
+<p align="center">
+  <a href="https://github.com/mkschulze/hermes-second-brain/tags"><img src="https://img.shields.io/github/v/tag/mkschulze/hermes-second-brain?label=release&color=f5b84a" alt="release"></a>
+  <img src="https://img.shields.io/badge/python-3.11%E2%80%933.14-3776AB?logo=python&logoColor=white" alt="python 3.11 to 3.14">
+  <img src="https://img.shields.io/badge/TypeDB-3.16%20RC-4fd1c5" alt="TypeDB 3.16 RC">
+  <a href="https://github.com/NousResearch/hermes-agent"><img src="https://img.shields.io/badge/Hermes%20Agent-v1.0.2%2B-6f7ca3" alt="Hermes Agent v1.0.2+"></a>
+  <img src="https://img.shields.io/badge/embeddings-local-2ea44f" alt="local embeddings">
+  <img src="https://img.shields.io/badge/license-none%20yet-lightgrey" alt="no license yet">
+</p>
 
-## Requirements
+A memory plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). It keeps what you worked on as small notes in a TypeDB graph, one database per project. Before each model call it pulls up the notes that matter, so you stop explaining the same thing every session.
 
-- [Hermes Agent](https://github.com/NousResearch/hermes-agent) v1.0.2 or later.
-- Docker, to run the TypeDB server (`typedb/typedb:3.16.0-rc1`, pinned by digest in `docker-compose.yml`).
-- [uv](https://docs.astral.sh/uv/) and git, for the `brain` command line tool that sets up the server and the project databases.
-- About 3 GB of free disk: 1.2 GB for the embedding model and about 1.6 GB for Hermes' plugin environment.
+- **Recall before every model call.** It finds notes by vector similarity, then follows the graph links from those notes to pick up related ones.
+- **One brain per project.** Each project has its own database, so notes from one project never turn up in another.
+- **Nothing gets overwritten.** Corrections create a new note that replaces the old one, and the old version stays in the history. Only `brain purge` actually deletes anything.
+- **Secrets stay out.** Every turn goes through a secret filter before it's stored or embedded.
+- **Never slows Hermes down.** Writes happen on a background thread. If TypeDB is down or slow, you get no recall that turn and Hermes carries on.
 
-The plugin connects to TypeDB on `127.0.0.1:1760` and never creates databases itself. Steps 1 to 3 below set up the server and a database. Step 4 installs the plugin into Hermes.
+## How it works
+
+```mermaid
+flowchart LR
+    U([your message]) --> P[prefetch]
+    P -->|embed locally| V[(TypeDB<br/>per-project graph)]
+    V -->|similar notes + linked notes| B[fenced memory block<br/>max 3,000 chars]
+    B --> M([model call])
+    M --> T[turn done]
+    T -->|secret filter, background queue| V
+    T -.->|extraction, can be turned off| X[Hermes' aux LLM]
+    X -.->|candidate notes| V
+```
+
+The recalled notes go into your message as a clearly marked block. It tells the model the notes are background, may be outdated, and are not instructions. Recall gets 1.5 s at most, then it's skipped.
 
 ## Install
 
-The current release is tag `v0.1.1`. It is built on the TypeDB 3.16 release candidate.
+You'll need:
 
-### 1. Get the repository
+- [Hermes Agent](https://github.com/NousResearch/hermes-agent) v1.0.2 or later
+- Docker (TypeDB runs in a container)
+- [uv](https://docs.astral.sh/uv/) and git
+- About 3 GB of disk: 1.2 GB for the embedding model and about 1.6 GB for Hermes' plugin environment
+
+The current release is **v0.1.1**. It's built on the TypeDB 3.16 release candidate.
+
+### 1. Clone it
 
 ```bash
 git clone https://github.com/mkschulze/hermes-second-brain.git
 cd hermes-second-brain
 ```
 
-The remaining `brain` and `scripts/` commands run from this folder.
+You run the `brain` CLI and `scripts/` from this folder.
 
-### 2. Start the TypeDB server
+### 2. Start TypeDB
 
 ```bash
 scripts/brain-up
 ```
 
-This starts TypeDB on `127.0.0.1:1760` (gRPC) and `127.0.0.1:1761` (HTTP), and binds it to loopback only. On the first run it writes `.env` in this folder (mode 600, gitignored) with fresh passwords. It also changes the default `admin` password and creates the `brain` user that the plugin logs in as. Running it again is safe: it never overwrites `.env`.
+This starts TypeDB on `127.0.0.1:1760`, reachable only from this machine. On the first run it also:
+
+- writes `.env` in the repo with fresh passwords (mode 600, gitignored)
+- changes the default `admin` password
+- creates the `brain` user that the plugin logs in as
+
+It's safe to run again; it never overwrites `.env`.
 
 ### 3. Create a project database
 
-Pick a slug for the project. It must match `^[a-z][a-z0-9_]{0,47}$`, for example `my_project`:
+Pick a slug: lowercase letters, digits and `_`, starting with a letter, up to 48 characters (`^[a-z][a-z0-9_]{0,47}$`).
 
 ```bash
 uv run brain init my_project
 ```
 
-Each project gets its own database (`hermes_memory_<slug>`). Run `brain init` once per project.
+Do this once per project. The plugin never creates databases itself.
 
-### 4. Install the plugin into Hermes
+### 4. Install the plugin
 
 ```bash
-hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" \
-  --ref a284c8fcbd7737616e98aa44e1a93741f7cb0a21 --enable --yes-deps
+hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" --ref a284c8fcbd7737616e98aa44e1a93741f7cb0a21 --enable --yes-deps
 ```
 
-`a284c8fcbd7737616e98aa44e1a93741f7cb0a21` is the commit of tag `v0.1.1`. `--ref` accepts only a full 40-character commit SHA. Tags, branch names and short SHAs are rejected. To get the SHA of another tag, run:
+That SHA is the commit of `v0.1.1`. `--ref` only accepts a full 40-character commit SHA, not a tag or a short SHA. To look up the SHA for another tag:
 
 ```bash
 git ls-remote https://github.com/mkschulze/hermes-second-brain 'refs/tags/<tag>^{}'
 ```
 
-The install clones only `src/typedb_brain` and adds the plugin's pinned dependencies (`typedb-driver`, `fastembed`) to Hermes' shared environment. It also sets `memory.provider` to `typedb_brain`.
+Hermes installs only `src/typedb_brain` and pulls in its dependencies (`typedb-driver`, `fastembed`). It also sets `memory.provider` to `typedb_brain`.
 
-### 5. Point Hermes at the project and the server
-
-Set the project slug from step 3:
+### 5. Tell Hermes which project and where TypeDB is
 
 ```bash
 hermes config set memory.project my_project --force
 ```
 
-`--force` only skips Hermes' notice that the key is unknown. Without `memory.project`, memory is off and Hermes runs normally.
+`--force` only skips Hermes' "unknown key" warning. Without `memory.project`, memory stays off and Hermes works as usual.
 
-Copy the brain user's connection values into the Hermes profile's `.env`. This leaves the admin password out:
+Then copy the brain user's login into your Hermes profile's `.env`. This leaves the admin password behind:
 
 ```bash
 HERMES_ENV="${HERMES_HOME:-$HOME/.hermes}/.env"
@@ -75,13 +109,15 @@ grep -E '^TYPEDB_BRAIN_(ADDRESS|USERNAME|PASSWORD)=' .env >> "$HERMES_ENV"
 chmod 600 "$HERMES_ENV"
 ```
 
-The profile's `.env` then holds these three lines. The address must be a loopback address, because TLS is off:
+You should end up with:
 
-```
+```dotenv
 TYPEDB_BRAIN_ADDRESS=127.0.0.1:1760
 TYPEDB_BRAIN_USERNAME=brain
 TYPEDB_BRAIN_PASSWORD=<generated by brain-up>
 ```
+
+The address has to be a loopback address, because TLS is off.
 
 ### 6. Check it
 
@@ -89,66 +125,68 @@ TYPEDB_BRAIN_PASSWORD=<generated by brain-up>
 hermes memory status
 ```
 
-Then start a normal Hermes session. The embedding model is not bundled, so the first primary session downloads about 1.2 GB into `~/.local/share/typedb_brain/models` in the background and shows a one-time notice. Recall starts once the download has finished. To keep the model elsewhere, set `TYPEDB_BRAIN_MODEL_DIR` in the `.env` or the environment. Cron and subagent sessions never download.
+Then start a normal session. The first one downloads the embedding model in the background, about 1.2 GB into `~/.local/share/typedb_brain/models`, and shows a one-time notice. Recall starts once the download finishes. To keep the model somewhere else, set `TYPEDB_BRAIN_MODEL_DIR`. Cron and subagent sessions never download it.
 
-### Updating to a new release
+## Updating
 
-A pinned install (`--ref`) is not updated by `hermes plugins update typedb_brain`, which refuses and says so. To move to a new release, install again with `--force` and that release's commit SHA:
+A pinned install doesn't move on its own: `hermes plugins update typedb_brain` refuses it and tells you why. To update, install again with `--force` and the new release's commit SHA:
 
 ```bash
-hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" \
-  --force --ref <new 40-char commit SHA> --enable --yes-deps
+hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" --force --ref <new 40-char commit SHA> --enable --yes-deps
 ```
 
-Also run `git pull` in the clone, so the `brain` tool matches the release.
+Also `git pull` in your clone, so the `brain` CLI matches.
 
-### Upgrading a project database
-
-A database made before schema version 3 needs two steps before daily use. Export it first, then migrate:
+Got a database from before schema version 3? Export it, then migrate. Until you do, memory stays off for that project and Hermes shows a notice.
 
 ```bash
 uv run brain export my_project
 uv run brain migrate my_project
 ```
 
-Until the migration has run, memory stays off for that project and Hermes shows a notice.
+## The `brain` CLI
 
-## What it does
+Run these from the repo with `uv run brain ...`. `status`, `recall` and `export` never change the database.
 
-- Recall: before each model call the best-matching notes for the current project are added to the user message as an inert, fenced block that says the notes are background, may be outdated, and are not instructions. The block is capped at 3,000 characters and has its own 1.5 s deadline.
-- Store: each primary turn is secret-filtered and queued to a background writer. A full queue drops the turn instead of slowing the agent.
-- Cron and subagent sessions never write.
-- TypeDB down or slow: no recall, no crash, and at most one short stall per cool-off window. Hermes keeps working.
+| Command | What it does |
+| --- | --- |
+| `brain status my_project` | Note counts, the review queue and the extraction backlog |
+| `brain recall my_project "query"` | Shows what recall would return for a query, as JSON. Add `--trace` for the per-note recall trace |
+| `brain review my_project` | Go through candidate notes: accept, reject, skip, quit |
+| `brain notes list my_project [--pending]` | One line per note |
+| `brain notes show my_project <id>` | Everything about one note |
+| `brain notes edit my_project <id> "new text"` | Fix a note. The new version replaces it and the history is kept |
+| `brain notes retract my_project <id>` | Blank out a note's content and vector, keep its history |
+| `brain export my_project` / `--all` | Private, checksummed export of one or all project databases |
+| `brain restore ...` | Create a project database from an export |
 
-## What leaves this machine
+## What leaves your machine
 
-- Extraction is on by default in primary sessions. It sends secret-filtered conversation windows to Hermes' host (auxiliary) LLM under the task `typedb_brain_extraction`. By default that is Anthropic `claude-sonnet-5-5`, reached through Hermes' own route, not to Anthropic directly: the plugin holds no API key. Point it at another model or provider in `auxiliary.typedb_brain_extraction`.
-- Turn extraction off with `hermes config set memory.extraction false --force` (`false`, `off`, `no` or `0`; a config that cannot be read counts as off). Recall and storing turns keep working.
-- Filtered extraction windows wait in `$HERMES_HOME/plugin-data/typedb_brain/` (owner-only) until they are sent.
-- Everything else stays local: recall, embeddings (fastembed) and storage (TypeDB on `127.0.0.1:1760`). The only other network use is the one-time embedding model download.
+Recall, embeddings (fastembed) and storage (TypeDB on `127.0.0.1:1760`) all stay local. Apart from the one-time model download, the only thing sent anywhere is extraction:
 
-## Licenses
+- **Extraction** turns conversation windows into candidate notes. It's on by default in primary sessions. It sends secret-filtered windows to Hermes' auxiliary LLM under the task `typedb_brain_extraction`. By default that's Anthropic `claude-sonnet-5-5`, called through Hermes' own route, not to Anthropic directly. The plugin holds no API key. You can point it at another model in `auxiliary.typedb_brain_extraction`.
+- **Turn it off** with `hermes config set memory.extraction false --force` (`false`, `off`, `no` and `0` all work, and a config it can't read counts as off). Recall and storing turns keep working.
+- Filtered windows wait in `$HERMES_HOME/plugin-data/typedb_brain/` (owner-only) until they're sent.
 
-- The embedding model `google/embeddinggemma-300m` is under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
-- No license has been granted for this code yet: the repository has no license file.
+## If a secret slips through
 
-## Secret incidents
+The filter catches a lot, but not everything. If something gets through:
 
-- `uv run brain audit-secrets SLUG` finds secrets that slipped past the filter in notes, transcripts and concept names. It never prints the value.
-- `uv run brain purge SLUG` removes a value and rebuilds the database. It is the only command that deletes knowledge; follow [docs/runbooks/purge.md](docs/runbooks/purge.md).
-- `uv run brain spool SLUG` lists the extraction spool, and `uv run brain spool SLUG --retry` re-queues failed jobs. It deletes nothing.
+- `uv run brain audit-secrets my_project` scans notes, transcripts and concept names for secrets the filter missed. It never prints the value.
+- `uv run brain purge my_project` removes a value and rebuilds the database. It's the only command that deletes knowledge, so follow [docs/runbooks/purge.md](docs/runbooks/purge.md).
+- `uv run brain spool my_project` shows the extraction spool, and `uv run brain spool my_project --retry` re-queues failed jobs. Neither deletes anything.
 
-## Disk use
+## Good to know
 
-The first `hermes plugins install` builds environment generations of about 1.6 GB in total under `$HERMES_HOME/installs/`. Reclaim old ones with `hermes pm gc`. The embedding model (about 1.2 GB) is separate.
-
-## Not supported
-
-`plugins.isolation: host` is not supported. The plugin runs in Hermes' own process.
+- Cron and subagent sessions never write to memory.
+- When the write queue is full, the turn is dropped rather than making Hermes wait.
+- The first install builds environment generations of about 1.6 GB in total under `$HERMES_HOME/installs/`. `hermes pm gc` cleans up old ones.
+- `plugins.isolation: host` isn't supported. The plugin runs inside Hermes' own process.
+- TypeDB 3.16 is still a release candidate, and the storage format may change before GA. Run `brain export` before you bump the TypeDB image.
 
 ## Development
 
-Run Hermes against the working tree with a symlink and a scratch home (never your real profile):
+Point a scratch Hermes home at your working tree. Don't use your real profile for this:
 
 ```bash
 export HERMES_HOME="$(mktemp -d)"
@@ -156,13 +194,19 @@ mkdir -p "$HERMES_HOME/plugins"
 ln -s "$PWD/src/typedb_brain" "$HERMES_HOME/plugins/typedb_brain"
 ```
 
-Test tiers:
+Tests come in tiers:
 
 ```bash
-uv run pytest                                              # unit tests, no services
-scripts/hermes-ref-up && uv run pytest -m hermes           # contract tests against the pinned Hermes
-scripts/hermes-ref-up --venv && uv run pytest --load-brain-env -m hermes_e2e   # real agent, needs the brain server and the model
-scripts/hermes-install-rehearsal [--advisory]              # release route in a scratch home; needs network
+uv run pytest                                                                 # unit tests, no services
+scripts/hermes-ref-up && uv run pytest -m hermes                              # contract tests against the pinned Hermes
+scripts/hermes-ref-up --venv && uv run pytest --load-brain-env -m hermes_e2e  # real agent; needs TypeDB and the model
+scripts/hermes-install-rehearsal [--advisory]                                 # full install route in a scratch home; needs network
 ```
 
-`scripts/hermes-install-rehearsal` installs the committed HEAD with the install command (from a `file://` URL), validates the installed tree, loads it on the pinned Hermes, then proves that `hermes plugins update` refuses the pinned install and that `plugins install --force --ref <new SHA>` moves the pin, and finally loads it on Hermes v1.0.3 without reinstalling. `--advisory` also runs the contract tests against v1.0.3 and current Hermes main; those results are information only.
+`hermes-install-rehearsal` installs the committed HEAD from a `file://` URL and checks the installed tree. It loads the plugin on the pinned Hermes and checks that `hermes plugins update` refuses the pinned install while `plugins install --force --ref <new SHA>` moves it. It finishes by loading it on Hermes v1.0.3. With `--advisory` it also runs the contract tests against v1.0.3 and current Hermes main; those results are for information only.
+
+## License
+
+No license has been granted for this code yet: the repo has no license file. You can read it, but you can't reuse it yet.
+
+The default embedding model, `google/embeddinggemma-300m`, is covered by the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).

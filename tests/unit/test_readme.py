@@ -44,7 +44,7 @@ def test_readme_and_rehearsal_share_the_install_command():
 
 
 def test_data_flow_section_precedes_licenses_and_holds_the_off_switch():
-    flow = README.index("## What leaves this machine")
-    licenses = README.index("## Licenses")
+    flow = README.index("## What leaves your machine")
+    licenses = README.index("## License")
     assert flow < licenses
     assert flow < README.index("memory.extraction") < licenses
