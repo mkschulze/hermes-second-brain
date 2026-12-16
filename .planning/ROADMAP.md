@@ -193,7 +193,7 @@ Plans:
   3. The heldout run is a single-use gate. Its command refuses to run without explicit confirmation and logs every run. Before it runs, the dev result vs the target threshold, the weakest query categories and a predicted pass/fail are reported, and the user explicitly confirms. The heldout result then meets the target hit rate with 0 cross-project leaks.
   4. **Human-verified:** User runs Hermes with `typedb_brain` in real sessions over a daily-driver period, and it correctly recalls facts from earlier sessions.
   5. A tagged release installs into Hermes via `hermes plugins install … --ref <40-char sha>`, so TaxOn can pin it. Its README states the data flow (extraction sends filtered conversation text to Anthropic) and the embedding model license.
-**Plans**: 8/11 plans executed
+**Plans**: 9/11 plans executed
 
 Plans:
 **Wave 1**
@@ -215,7 +215,7 @@ Plans:
 - [x] 06-11-PLAN.md — Purge rehearsal with 8-character-window residue checks on disk; purge runbook; STOR-08 wording
 
 **Wave 6** *(blocked on Wave 5 completion)*
-- [ ] 06-07-PLAN.md — Install rehearsal with pinned-update refusal and pin move (the accepted proxy for a real hermes update); README for v0.1.0 (file:// install, data flow, licenses, incident commands)
+- [x] 06-07-PLAN.md — Install rehearsal with pinned-update refusal and pin move (the accepted proxy for a real hermes update); README for v0.1.0 (file:// install, data flow, licenses, incident commands)
 
 **Wave 7** *(blocked on Wave 6 completion)*
 - [ ] 06-08-PLAN.md — All tiers green at the release-candidate HEAD, dev eval, pre-run report, user confirmation (blocking checkpoint), one heldout run
@@ -236,4 +236,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
-| 6. Hardening & Release Gates | 8/11 | In Progress | - |
+| 6. Hardening & Release Gates | 9/11 | In Progress | - |
