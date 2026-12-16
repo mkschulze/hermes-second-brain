@@ -110,6 +110,11 @@ _TOOL_RAW, _TOOL_MARGIN = TOOL_RAW, TOOL_MARGIN  # see extraction/window.py
 _TAIL_CHARS = 256  # previous turn's end, filtered with the next turn so a key split across turns is caught
 _DOWN, _PROJECT = "typedb_brain.down", "typedb_brain.project"
 _DROPPED = "typedb_brain.dropped"
+_SWITCH = "typedb_brain.restart"
+_SWITCH_TEXT = (
+    "typedb_brain: memory.project changed while Hermes was running; memory is off for this session. "
+    "Restart Hermes to switch projects."
+)
 _EXTRACTION_OFF = "typedb_brain.extraction_off"
 _EXTRACTION_OFF_TEXT = (
     "typedb_brain: extraction is off for this session: Hermes refused, or has no model route for, the "
@@ -273,6 +278,8 @@ class TypeDBBrainProvider(MemoryProvider):
         self._slug = None
         self._settings = None
         self._disabled = False
+        # set once when initialize() meets a different or lost memory.project; never cleared (WR-05, WR-06)
+        self._latched = False
         self._naming = naming
         self._open_backend = open_backend
         self._make_embedder = make_embedder
@@ -399,7 +406,33 @@ class TypeDBBrainProvider(MemoryProvider):
     def unavailable_reason(self) -> str:
         return self._config_problem() or ""
 
+    def _latch(self) -> None:
+        """A slug change after a project was bound turns memory off for the life of this instance.
+
+        Queued and in-flight work carries the old project's text and identity: it is dropped, not
+        written anywhere, and nothing is ever opened for the new project (WR-05, WR-06).
+        """
+        with self._backend_lock:
+            self._latched = self._disabled = True
+            stale = list(self._backends.values())
+            self._backends.clear()
+            self._worker = None
+        for backend in stale:
+            backend.close()
+        with self._used_lock:
+            self._used = {}
+        for q in (self._queue, self._xqueue, self._cqueue):
+            while True:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
+                q.task_done()
+        self._post_notice(_SWITCH, _SWITCH_TEXT)
+
     def initialize(self, session_id: str, **kwargs) -> None:
+        if self._latched:
+            return  # a new instance is the only way to a new project
         self._initialized = True
         self._session_id = session_id
         self._hermes_home = kwargs.get("hermes_home")
@@ -407,7 +440,11 @@ class TypeDBBrainProvider(MemoryProvider):
         self._ctx = kwargs.get("agent_context")
         self._notice = kwargs.get("notice_callback")
         previous = (self._slug, self._settings)
-        self._slug, self._settings, problem = self._resolve()
+        slug, settings, problem = self._resolve()
+        if self._slug is not None and slug != self._slug:
+            self._latch()
+            return
+        self._slug, self._settings = slug, settings
         self._disabled = problem is not None
         if previous != (self._slug, self._settings):
             # a cached Backend is bound to the previous project's database: never reuse it (WR-03)
@@ -463,8 +500,10 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _get_backend(self, role: str):
         with self._backend_lock:
-            if self._closed:
-                raise ReadFailed("CLOSED")  # never reopen after shutdown (WR-01)
+            if self._closed or self._latched:
+                raise ReadFailed(
+                    "CLOSED"
+                )  # never reopen after shutdown (WR-01) or a project switch
             backend = self._backends.get(role)
         if backend is not None:
             return backend
@@ -475,7 +514,11 @@ class TypeDBBrainProvider(MemoryProvider):
             self._settings, self._naming, self._slug, timeout_ms=timeout
         )  # network: no lock held
         with self._backend_lock:
-            winner = None if self._closed else self._backends.setdefault(role, opened)
+            winner = (
+                None
+                if self._closed or self._latched
+                else self._backends.setdefault(role, opened)
+            )
         if winner is opened:
             return opened
         opened.close()  # lost the race, or shutdown ran while it opened
@@ -496,7 +539,7 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _post_notice(self, key: str, text: str) -> None:
         """At most once per degradation episode; fixed texts only (no query, address, password, exception)."""
-        if self._notice is None:
+        if self._notice is None or (self._latched and key != _SWITCH):
             return
         with self._counts_lock:
             if key in self._noticed:
@@ -953,6 +996,11 @@ class TypeDBBrainProvider(MemoryProvider):
                 0  # failures that are not an outage; timeouts on an opened Backend
             )
             while True:
+                if (
+                    self._latched
+                ):  # an attempt for the old project must not reach another one
+                    self._count("dropped", "project_switch")
+                    break
                 backend, opened = None, False
                 try:
                     backend = self._get_backend("write")
@@ -968,6 +1016,8 @@ class TypeDBBrainProvider(MemoryProvider):
                     self._count("dropped", "malformed")
                     break
                 except Exception as e:  # noqa: BLE001 - outage or absent database: wait, retry the same turn
+                    if self._latched:
+                        continue  # the loop top drops the item
                     self._backend_error(error_code(e), type(e), "write", backend)
                     # Outages (open and read failures, and connection or timeout codes on a write) are
                     # retried for as long as they last. A failed write on an open connection may be
@@ -1544,7 +1594,9 @@ class TypeDBBrainProvider(MemoryProvider):
     def _enqueue_pending(self) -> None:
         """Queue this project's spooled jobs this instance has not handled; other projects' and unreadable
         files are skipped and stay on disk, so they never use up the queue (WR-02)."""
-        if self._ctx != "primary":  # H-6: the context bound by the latest initialize()
+        if (
+            self._ctx != "primary" or self._latched
+        ):  # H-6: the context bound by the latest initialize()
             return
         done = self._worker.attempted if self._worker is not None else (lambda _: False)
         try:
@@ -1581,7 +1633,7 @@ class TypeDBBrainProvider(MemoryProvider):
                 backend.close()
 
     def _extract_one(self, job_id: str) -> None:
-        if self._ctx != "primary":  # H-6
+        if self._ctx != "primary" or self._latched:  # H-6
             return
         backend = None
         try:
