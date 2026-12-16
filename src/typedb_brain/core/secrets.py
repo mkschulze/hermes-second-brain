@@ -16,7 +16,7 @@ import bisect
 import itertools
 import os
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import NamedTuple, Self
 
 from .boundary import bindable_text
@@ -291,7 +291,10 @@ def _capped(fam: _Family, body: str | None) -> bool:
 
 
 def _scan(text: str) -> list[Span]:
-    spans = []
+    return [span for _, span in _scan_named(text)]
+
+
+def _scan_named(text: str) -> Iterator[tuple[str, Span]]:
     for fam in _FAMILIES:
         pos = reach = 0
         while m := fam.regex.search(text, pos):
@@ -321,8 +324,7 @@ def _scan(text: str) -> list[Span]:
                 and not _NOT_PLAIN.search(_plain(body))
             ):
                 continue
-            spans.append((start, end))
-    return spans
+            yield fam.name, (start, end)
 
 
 def _direct_spans(text: str) -> list[Span]:
@@ -433,6 +435,28 @@ def _mask(text: str, spans: Iterable[Span]) -> str:
 
 def redact(text: str, exact: Iterable[str] = ()) -> str:
     return _mask(text, _spans(text, tuple(exact)))
+
+
+def detect(text: str, exact: Iterable[str] = ()) -> list[str]:
+    """Sorted family names of every match in text (plus "split" and "known_value"), never the text.
+
+    bool(detect(t, exact)) == (redact(t, exact) != t): it asks the same matchers as redact.
+    """
+    exact = tuple(exact)
+    found = {name for name, _ in _scan_named(text)}
+    if _INVISIBLE_RE.search(text):
+        found |= {name for name, _ in _scan_named(_INVISIBLE_RE.sub("", text))}
+    sq, idx = _strip(text)
+    direct = _merge(_direct_spans(text))
+    # "split" only for a key the direct scan did not already see whole
+    if any(
+        not any(ds <= s and e <= de for ds, de in direct)
+        for s, e in _squashed_spans(sq, idx)
+    ):
+        found.add("split")
+    if _literal_spans(text, exact) or _exact_spans(sq, idx, exact):
+        found.add("known_value")
+    return sorted(found)
 
 
 def redact_window(parts: Sequence[str], exact: Iterable[str] = ()) -> list[str]:

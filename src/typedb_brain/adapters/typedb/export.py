@@ -184,7 +184,7 @@ def _docs(tx, query: str) -> list[dict]:
     return sorted(docs, key=lambda d: json.dumps(d, sort_keys=True))
 
 
-def _records(tx, attribute: str):
+def records(tx, attribute: str):
     """Records in dependency order: every record only refers to ones written before it."""
     for doc in _docs(tx, queries.EXPORT_NOTES):
         attrs = doc["attrs"]
@@ -239,7 +239,7 @@ def _write_jsonl(tx, path: Path, header: dict, attribute: str) -> dict[str, int]
     """header, records, footer; the footer counts come from the same transaction as the records."""
     with path.open("x", encoding="utf-8") as f:
         f.write(json.dumps(header, sort_keys=True) + "\n")
-        for record in _records(tx, attribute):
+        for record in records(tx, attribute):
             f.write(json.dumps(record, sort_keys=True) + "\n")
         counts = _count_all(tx, attribute)
         footer = {"rec": "footer", "counts": counts}

@@ -1,4 +1,4 @@
-"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes."""
+"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes, audit-secrets."""
 
 import argparse
 import json
@@ -10,6 +10,7 @@ from pathlib import Path
 from ..adapters.typedb.connection import inspect_project, open_project
 from ..adapters.typedb.errors import BrainError, error_code
 from ..adapters.typedb.export import export_project
+from ..adapters.typedb.incident import read_texts, safe_ref
 from ..adapters.typedb.lifecycle import create_project_db, restore_project_db
 from ..adapters.typedb.migrate import migrate
 from ..adapters.typedb.recall_read import RecallReader
@@ -26,7 +27,7 @@ from ..core.project import (
 )
 from ..core.recall import RecallConfig, RecallEngine, RecallRequest
 from ..core.review import ReviewService
-from ..core.secrets import SecretFilter
+from ..core.secrets import SecretFilter, detect, env_secret_values
 from ..infra.provision import ProvisionError, read_env_file
 from ..infra.settings import Settings, SettingsError, connect
 from . import notes as _notes
@@ -80,6 +81,11 @@ def _parser() -> argparse.ArgumentParser:
         "status", help="note counts, review and extraction backlog (never writes)"
     )
     status.add_argument("slug", type=parse_slug)
+    audit = sub.add_parser(
+        "audit-secrets",
+        help="scan every text attribute of a project database for secrets that slipped past the filter (never writes)",
+    )
+    audit.add_argument("slug", type=parse_slug)
     review = sub.add_parser(
         "review", help="walk the pending candidates: accept, reject, skip, quit"
     )
@@ -248,6 +254,28 @@ def _curate(driver, args, naming: NamePolicy, embedder, input_fn) -> int:
     )
 
 
+def _audit(driver, args, naming: NamePolicy) -> int:
+    """One line per finding: field, record id, pattern kinds. Never the value (D-13)."""
+    meta = inspect_project(driver, naming, args.slug)
+    open_project(
+        driver, naming, args.slug, embedding=meta.embedding
+    )  # the version gate
+    exact = tuple(env_secret_values())
+    findings = 0
+    texts = read_texts(driver, meta)
+    for record in texts:
+        kinds = detect(record.text, exact)
+        if kinds:
+            findings += 1
+            ref = safe_ref(record.field.split(".")[0], record.record_id, exact)
+            print(f"{record.field}\t{ref}\t{','.join(kinds)}")
+    print(
+        f"{meta.db_name}: {findings} findings in {len(texts)} texts; "
+        f"environment values checked: {len(exact)}"
+    )
+    return 1 if findings else 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -274,6 +302,8 @@ def main(
         driver = connect(settings if settings is not None else _settings(args.env_file))
         if args.command in ("status", "review", "notes"):
             return _curate(driver, args, naming, embedder, input_fn)
+        if args.command == "audit-secrets":
+            return _audit(driver, args, naming)
         if args.command == "init":
             _init(driver, args, naming, embedding)
         elif args.command == "migrate":

@@ -233,6 +233,13 @@ def load_migrations(directory: Path | None = None) -> list[Migration]:
 
 SCHEMA_VERSION = load_migrations()[-1].version
 
+# Every string attribute of the schema, parsed from the migration files: the audit and the purge
+# cover exactly this set, so a string attribute added by a later migration is covered or a test fails.
+_STRING_DECL = re.compile(r"attribute\s+(\w+),\s*value\s+string([^;]*);")
+_DECLARED = [m for mig in load_migrations() for m in _STRING_DECL.finditer(mig.text)]
+STRING_ATTRIBUTES = frozenset(m[1] for m in _DECLARED)
+CLOSED_ATTRIBUTES = frozenset(m[1] for m in _DECLARED if "@values" in m[2])
+
 
 def initial_schema(embedding: EmbeddingConfig) -> str:
     """Migration 1 with the vector dimension filled in."""
@@ -284,6 +291,9 @@ EXPORT_MENTIONS = (
     "match $m isa mention, links (note: $n, concept: $c); "
     '$n has note_id $i; $c has concept_name $cn; fetch { "note": $i, "concept": $cn };'
 )
+# the two types the export leaves out (progress markers and the project's own config), for the audit
+AUDIT_BATCHES = 'match $b isa extraction_batch; fetch { "attrs": { $b.* } };'
+AUDIT_META = 'match $m isa brain_meta; fetch { "attrs": { $m.* } };'
 EXPORT_SESSIONS = 'match $s isa session; fetch { "attrs": { $s.* } };'
 EXPORT_EPISODES = (
     "match $e isa episode; $s isa session, has session_id $sid; "

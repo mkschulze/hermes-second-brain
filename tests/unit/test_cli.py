@@ -46,6 +46,7 @@ def clean_env(monkeypatch, tmp_path):
         ["init", "ok", "--dim", "70000"],
         ["init", "ok", "--embedding-model", ""],
         ["migrate", "Bad Slug"],
+        ["audit-secrets", "Bad Slug"],
         ["recall", "Bad Slug", "q"],
         ["recall", "ok"],
         [],
@@ -63,6 +64,7 @@ def test_help_exits_0_and_lists_subcommands(capsys):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     assert "init" in out and "migrate" in out and "recall" in out
+    assert "audit-secrets" in out
 
 
 def test_recall_help_lists_trace(capsys):
