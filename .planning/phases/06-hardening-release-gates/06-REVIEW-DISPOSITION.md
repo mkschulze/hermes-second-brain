@@ -3,22 +3,6 @@ phase: 06
 review: 06-REVIEW.md
 titles: json
 findings:
-  - id: WR-01
-    severity: warning
-    disposition: open
-    title: "Spool jobs containing U+2028, U+2029 or U+0085 can never be loaded (silent, permanent loss of that extraction window)"
-  - id: WR-02
-    severity: warning
-    disposition: open
-    title: "`--export-root` / `--spool-root` replace the default locations, but the runbook tells the user to add them; purge can exit 0 with plaintext left behind"
-  - id: WR-03
-    severity: warning
-    disposition: open
-    title: "A second `initialize()` that fails to resolve config leaves the provider writing, and a changed slug keeps writing to the old project's database"
-  - id: WR-04
-    severity: warning
-    disposition: open
-    title: "The heldout gate records HEAD but not whether the working tree is dirty"
   - id: IN-01
     severity: info
     disposition: open
@@ -35,23 +19,64 @@ findings:
     severity: info
     disposition: open
     title: "Runbook step 4 tells the user to `brain restore` in a case where it must refuse"
-open: 8
-total: 8
-recorded: 2026-12-16T11:27:09.918Z
+  - id: IN-06
+    severity: info
+    disposition: open
+    title: "The latch discards queued work without counting or logging it"
+  - id: IN-07
+    severity: info
+    disposition: open
+    title: "A lost slug latches as hard as a changed slug, so one transient config or secret read failure ends memory for the session and discards the queue"
+  - id: IN-08
+    severity: info
+    disposition: open
+    title: "Two benign check-then-act races leave the latch's invariants slightly weaker than the commit message states"
+  - id: WR-01
+    severity: warning
+    disposition: open
+    title: "Spool jobs containing U+2028, U+2029 or U+0085 can never be loaded (silent, permanent loss of that extraction window)"
+  - id: WR-02
+    severity: warning
+    disposition: open
+    title: "`--export-root` / `--spool-root` replace the default locations, but the runbook tells the user to add them; purge can exit 0 with plaintext left behind"
+  - id: WR-03
+    severity: warning
+    disposition: open
+    title: "A second `initialize()` that fails to resolve config leaves the provider writing, and a changed slug keeps writing to the old project's database"
+  - id: WR-04
+    severity: warning
+    disposition: open
+    title: "The heldout gate records HEAD but not whether the working tree is dirty"
+  - id: WR-05
+    severity: warning
+    disposition: fixed
+    title: "Work queued before a slug-changing re-initialize is written to the NEW project"
+  - id: WR-06
+    severity: warning
+    disposition: fixed
+    title: "A stale `ExtractionWorker` keeps the OLD project after re-initialize"
+open: 11
+total: 13
+recorded: 2026-12-16T13:28:33.029Z
 ---
 
 # Phase 06: Code Review Disposition
 
 | Finding | Severity | Disposition | Source |
 |---------|----------|-------------|--------|
-| WR-01 | warning | open | - |
-| WR-02 | warning | open | - |
-| WR-03 | warning | open | - |
-| WR-04 | warning | open | - |
 | IN-01 | info | open | - |
 | IN-02 | info | open | - |
 | IN-03 | info | open | - |
 | IN-04 | info | open | - |
+| IN-06 | info | open | - |
+| IN-07 | info | open | - |
+| IN-08 | info | open | - |
+| WR-01 | warning | open | - (not in the current review) |
+| WR-02 | warning | open | - (not in the current review) |
+| WR-03 | warning | open | - (not in the current review) |
+| WR-04 | warning | open | - (not in the current review) |
+| WR-05 | warning | fixed | 06-REVIEW-FIX.md (not in the current review) |
+| WR-06 | warning | fixed | 06-REVIEW-FIX.md (not in the current review) |
 
 Dispositions: `open` (recorded, not yet triaged), `fixed`, `skipped`, `deferred`.
 Set `deferred` by hand and put the reason in the Source cell; both are preserved. A `|` in the reason is kept as prose and escaped on the next run.
