@@ -268,8 +268,22 @@ class InvalidOutput(Exception):
     """The model reply does not have the contract's shape; keep the job pending and retry later."""
 
 
+TURN_CHARS = 20_000  # one turn never becomes an unbounded model request (H-7)
+
+
+def _bounded(text: str) -> str:
+    """Head and tail of an oversized turn around an omission marker; evidence quotes are still checked against the full text."""
+    if len(text) <= TURN_CHARS:
+        return text
+    half = TURN_CHARS // 2
+    omitted = len(text) - 2 * half
+    return f"{text[:half]}\n[... {omitted} characters omitted ...]\n{text[-half:]}"
+
+
 def render_transcript(turns: Sequence[Turn]) -> str:
-    return "\n\n".join(f"[{t.index}] {_LABELS[t.role]}\n{t.text}" for t in turns)
+    return "\n\n".join(
+        f"[{t.index}] {_LABELS[t.role]}\n{_bounded(t.text)}" for t in turns
+    )
 
 
 def check_schema(obj: object, schema: Mapping) -> bool:
