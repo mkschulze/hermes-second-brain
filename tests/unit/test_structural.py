@@ -191,6 +191,20 @@ def test_only_the_incident_module_runs_purge_mutations():
     assert used[_INCIDENT] == _PURGE_MUTATIONS
 
 
+def test_only_lifecycle_deletes_databases():
+    offenders = [
+        f"{rel}:{n}"
+        for rel, text in _sources()
+        if rel != _LIFECYCLE
+        for n, line in enumerate(text.splitlines(), 1)
+        if "databases.get(" in line and ".delete()" in line
+    ]
+    assert offenders == []
+    lifecycle = (_PKG / _LIFECYCLE).read_text().splitlines()
+    deletes = [ln for ln in lifecycle if "databases.get(" in ln and ".delete()" in ln]
+    assert len(deletes) >= 2  # create's cleanup and drop_project_db, not vacuous
+
+
 def test_the_dropped_embedding_attribute_is_the_one_the_schema_defines():
     queries_text = (_PKG / _QUERIES).read_text()
     assert SCHEMA_EMBEDDING_ATTRIBUTES == {"embedding"}
