@@ -90,12 +90,33 @@ def test_mask_preview_marks_a_kept_occurrence():
     assert purge.mask_preview("nothing here", ANT) == "nothing here"
 
 
-def test_mask_preview_hides_a_casefold_only_match():
-    value = (
-        "Straße-secret-1"  # casefold folds the sharp s to ss, re.IGNORECASE does not
-    )
-    text = "x STRASSE-SECRET-1 y"
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("Straße-secret-1", "x STRASSE-SECRET-1 y"),
+        ("strasse-geheim", "x STRAßE-GEHEIM y"),
+        ("strasse-geheim", "Straße-Geheim"),
+    ],
+)
+def test_mask_preview_hides_a_casefold_only_match(value, text):
+    # casefold folds the sharp s to ss, re.IGNORECASE does not: the regex leaves the value in place
     assert purge.mask_preview(text, value) == "[hidden]"
+
+
+def _windows(value, n=8):
+    return {value[i : i + n] for i in range(len(value) - n + 1)}
+
+
+@pytest.mark.parametrize("head", [20, 25, 26, 27, 28])
+def test_mask_preview_checks_before_truncating(head):
+    # the unmasked (casefold-only) value straddles the 28-character head cut
+    value = "Straße-geheim-Kp7"
+    text = "x" * head + "STRASSE-GEHEIM-KP7" + "y" * 40
+    result = purge.mask_preview(text, value)
+    assert result == "[hidden]"
+    folded = result.casefold()
+    assert not any(w.casefold() in folded for w in _windows(value))
+    assert not any(w.casefold() in folded for w in _windows("STRASSE-GEHEIM-KP7"))
 
 
 def test_value_forms_cover_both_json_escapings():

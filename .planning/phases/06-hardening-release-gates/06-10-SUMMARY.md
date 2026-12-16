@@ -60,7 +60,9 @@ requirements-completed: [STOR-08]
 
 **1. [Rule 1 - Bug] file_contains missed a value typed in a different case when the JSONL escaped non-ASCII text.** Found by the unit test: a stored umlaut is written as a lowercase hex escape, so casefolding the line does not equal the casefolded value's escape. Fix: scan line by line and also re-encode each parsed line without ASCII escapes. Commit a562d37.
 
-**2. Seventh integration case added** (failed drop, from the 06-03 note that drop errors propagate); the plan required 7 or more passes.
+**2. [Rule 1 - Bug, security finding from the coordinator] mask_preview checked for a surviving value only after truncating.** Root cause: `re.IGNORECASE` and `casefold` disagree (sharp s vs ss), so a copy find_matches matched could survive the regex; the containment check ran on the text already cut to head + tail, so a copy straddling the cut left a partial value no check saw. Fix: check the full masked text before cutting and return `[hidden]` on a match (a second check after the cut stays). Tests: casefold-only matches return `[hidden]`; a straddling copy at five cut offsets shows no 8-character window of the value. Own fix commit.
+
+**3. Seventh integration case added** (failed drop, from the 06-03 note that drop errors propagate); the plan required 7 or more passes.
 
 ## Known Stubs
 

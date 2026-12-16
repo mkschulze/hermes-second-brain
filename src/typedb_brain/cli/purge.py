@@ -44,10 +44,16 @@ def mask_preview(text: str, value: str) -> str:
     """text with every case-insensitive copy of value replaced by [value], cut to its head and tail."""
     masked = re.sub(re.escape(value), "[value]", text, flags=re.IGNORECASE)
     masked = " ".join(masked.split())
+    # find_matches folds case with casefold, re.IGNORECASE does not (sharp s, ss): a copy the regex
+    # missed is still in masked. Check the whole text BEFORE cutting, or a copy straddling the cut
+    # shows a partial value that no later check can see.
+    if value.casefold() in masked.casefold():
+        return "[hidden]"
     if len(masked) > _PREVIEW_MAX:
         masked = f"{masked[:_PREVIEW_SIDE]} ... {masked[-_PREVIEW_SIDE:]}"
-    # find_matches folds case with casefold, re.IGNORECASE does not: never print what survived
-    return "[hidden]" if value.casefold() in masked.casefold() else masked
+        if value.casefold() in masked.casefold():  # the " ... " join can spell a value that has it
+            return "[hidden]"
+    return masked
 
 
 def value_forms(value: str) -> tuple[str, ...]:
