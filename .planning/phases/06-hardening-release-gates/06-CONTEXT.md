@@ -29,6 +29,12 @@ Out of scope: new recall features, new extraction features, Obsidian export, a p
 ### Gate order
 - Tag first, then daily-drive: build, drills, volume, purge rehearsal and the heldout gate run before the tag. The daily-driver period (EVAL-05) runs on the tagged release; phase 6 verification stays `human_needed` until the user confirms recall of facts from earlier sessions. Fixes found in daily use go into a later patch tag
 
+### Plan-check amendments (user, 2026-12-16)
+- `brain spool` has no `--clear`: it lists and retries only. Failed extraction jobs stay until `brain purge` or a manual `rm`, so "brain purge is the only command that deletes knowledge" stays exact
+- The real core `hermes update` is not run. The accepted proxy: pinned `hermes plugins update` refuses, `hermes plugins install --force --ref <new sha>` moves the pin, then the plugin loads. No network and no Hermes version drift
+- Purge keeps its 8-character minimum for the search value. Short PII is handled by `brain notes retract <id>`, and the runbook says so
+- "Exports and backups" in STOR-08 means `brain export` directories plus the extraction spool. The runbook lists the other copies (Time Machine, Docker volume snapshots, user copies, Hermes' session store) to clear by hand; the requirement wording may be reworded to match
+
 ### Decided autonomously
 - [Drills] Q: "Fault drill form" → Selected: "pytest integration tests, one per fault (TypeDB stopped mid-session via tcp_forwarder, embedder hang, extractor raise), each asserting p95 turn latency equals the no-fault baseline within a fixed margin" — tests only
 - [Volume] Q: "Corpus at 1k/10k/50k" → Selected: "dev fixtures plus the seeded eval/background.py generator scaled to N, real embeddings cached in .eval-cache/; report p50/p95 prefetch latency and hit@5; assert p95 under the deadline at 50k" — test tooling only
