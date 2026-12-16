@@ -98,6 +98,8 @@ _MAX_POISON_ATTEMPTS = (
 _FINAL_DRAIN_S = (
     1.5  # shutdown: one last best-effort attempt at queued turns, within this budget
 )
+_MAX_TIMEOUTS = 3  # a write that times out (CXN39) on an opened Backend is dropped after this many tries (H-1)
+_CAPTURE_DRAIN_S = 2.0  # shutdown spools queued captures for at most this long (IN-13)
 _MAX_USED = 10_000  # recalled note ids waiting for their last_used_at write; the oldest goes first (T-06-02)
 _RESCAN_S = 30.0  # the extraction thread looks for spooled jobs it has not handled this often when idle
 _JOIN_S = 2.0  # shutdown waits at most this long for the writer
@@ -849,6 +851,14 @@ class TypeDBBrainProvider(MemoryProvider):
             or self._filter is None
         ):
             return
+        try:
+            self._store_turn(user_content, assistant_content, session_id, messages)
+        except Exception as e:  # noqa: BLE001 - a hook never raises into the host (H-7)
+            log.warning("typedb_brain sync_turn failed code=%s", error_code(e))
+
+    def _store_turn(
+        self, user_content, assistant_content, session_id, messages
+    ) -> None:
         u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
         if not u.strip() and not a.strip():
             return
@@ -930,11 +940,14 @@ class TypeDBBrainProvider(MemoryProvider):
                 self._flush_final()
                 return
             _label, write = item
-            poison = 0  # failures that are not an outage
+            poison = timeouts = (
+                0  # failures that are not an outage; timeouts on an opened Backend
+            )
             while True:
-                backend = None
+                backend, opened = None, False
                 try:
                     backend = self._get_backend("write")
+                    opened = True
                     write(backend)
                     delay = min(_RETRY_FIRST_S, self._retry_max_s)
                     break
@@ -952,6 +965,18 @@ class TypeDBBrainProvider(MemoryProvider):
                     # deterministic (schema, size, permission): bounded, so it cannot block every later
                     # turn (WR-03). `poison` counts consecutive deterministic failures only.
                     code = error_code(e)
+                    if opened and code == "CXN39":
+                        # a healthy connection whose write keeps timing out would block every later turn;
+                        # open failures never reach this count, so an outage stays unbounded (H-1)
+                        timeouts += 1
+                        if timeouts >= _MAX_TIMEOUTS:
+                            log.warning(
+                                "typedb_brain turn dropped code=CXN39 attempts=%d",
+                                timeouts,
+                            )
+                            self._count("dropped", "write_timeout")
+                            delay = min(_RETRY_FIRST_S, self._retry_max_s)
+                            break
                     if is_outage_code(code):
                         poison = 0
                     elif isinstance(e, WriteFailed) or not isinstance(e, BrainError):
@@ -1509,6 +1534,8 @@ class TypeDBBrainProvider(MemoryProvider):
     def _enqueue_pending(self) -> None:
         """Queue this project's spooled jobs this instance has not handled; other projects' and unreadable
         files are skipped and stay on disk, so they never use up the queue (WR-02)."""
+        if self._ctx != "primary":  # H-6: the context bound by the latest initialize()
+            return
         done = self._worker.attempted if self._worker is not None else (lambda _: False)
         try:
             for job_id in self._spool.pending(self._slug):
@@ -1544,6 +1571,8 @@ class TypeDBBrainProvider(MemoryProvider):
                 backend.close()
 
     def _extract_one(self, job_id: str) -> None:
+        if self._ctx != "primary":  # H-6
+            return
         backend = None
         try:
             backend = self._get_backend("extract")
@@ -1582,9 +1611,12 @@ class TypeDBBrainProvider(MemoryProvider):
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
             log.warning("typedb_brain extraction failed code=%s", error_code(e))
 
-    def _drain_captures(self) -> None:
-        """Spool the captures queued by the hooks; runs on the extract thread, and at shutdown (WR-07)."""
-        while True:
+    def _drain_captures(self, deadline: float | None = None) -> None:
+        """Spool the captures queued by the hooks; runs on the extract thread, and at shutdown (WR-07).
+
+        With a deadline (shutdown) no new capture is taken after it passes; the rest stays queued (IN-13).
+        """
+        while deadline is None or time.monotonic() < deadline:
             try:
                 item = self._cqueue.get_nowait()
             except queue.Empty:
@@ -1610,7 +1642,8 @@ class TypeDBBrainProvider(MemoryProvider):
             except queue.Full:
                 pass  # the loop ends on its own: _stop is set
             self._extractor.join(timeout=_XJOIN_S)
-            self._drain_captures()  # a capture queued behind a long job is still spooled before we go
+            # a capture queued behind a long job is still spooled before we go, within a budget
+            self._drain_captures(deadline=time.monotonic() + _CAPTURE_DRAIN_S)
         if self._writer is not None:
             self._writer.join(timeout=_JOIN_S)
         with self._backend_lock:
