@@ -241,7 +241,7 @@ def test_requeue_moves_failed_back_and_never_overwrites(tmp_path):
 def test_unicode_line_separators_round_trip_through_load_and_scrub(tmp_path):
     # json.dumps leaves U+0085/U+2028/U+2029 raw; reading with splitlines() used to cut the line there (WR-01)
     spool = Spool(tmp_path)
-    odd = "a b c\x85d"
+    odd = "a\u2028b\u2029c\x85d"
     job = _job(texts=(f"{odd} {VALUE}", "two"))
     path = spool.write(job)
     assert [t.text for t in spool.load(job.job_id).turns] == [f"{odd} {VALUE}", "two"]
