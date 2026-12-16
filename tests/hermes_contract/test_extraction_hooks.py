@@ -608,3 +608,28 @@ def test_a_hook_never_raises_into_the_host(make):
         assert h.provider.on_pre_compress(bad) == ""
     h.provider.on_memory_write("add", "memory", None, None)
     h.provider.on_memory_write("add", "memory", "x", {"previous_content": 7})
+
+
+def test_the_shutdown_capture_drain_stops_at_its_time_budget(make):
+    h = make(
+        manager=False, initialize=False
+    )  # no extract thread competes for the queue
+    h.provider._capture_now = lambda item: time.sleep(0.5)
+    for _ in range(8):
+        h.provider._cqueue.put_nowait(object())
+    start = time.monotonic()
+    h.provider._drain_captures(deadline=start + 0.6)
+    assert time.monotonic() - start < 1.6
+    assert h.provider._cqueue.qsize() >= 5
+
+
+def test_a_context_that_is_no_longer_primary_extracts_nothing(make):
+    h, llm = llm_provider(make)
+    job = _stray_job(h.provider._spool, h.provider._slug, texts=[USER])
+    opens = h.factory.opens
+    h.provider._ctx = "cron"
+    h.provider._enqueue_pending()
+    h.provider._extract_one(job.job_id)
+    time.sleep(0.3)
+    assert h.provider._xqueue.qsize() == 0 and h.factory.opens == opens
+    assert not llm.calls and (jobs(h) or h.provider._spool.pending(h.provider._slug))

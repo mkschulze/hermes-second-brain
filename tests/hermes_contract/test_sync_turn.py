@@ -196,13 +196,50 @@ def test_an_outage_is_retried_without_a_limit(make):
     assert len(stored(h)) == 1 and h.provider.dropped == 0
 
 
-@pytest.mark.parametrize("code", ["CXN04", "CXN39", "STC2"])
+@pytest.mark.parametrize("code", ["CXN04", "STC2"])
 def test_a_turn_survives_more_than_the_poison_limit_of_outage_codes(make, code):
     h = make(manager=False, retry_max_s=0.01)
     h.fake.store_fail_code = code
     h.fake.store_fail_n = 12
     h.provider.sync_turn("u", "a")
     assert len(stored(h)) == 1 and h.provider.dropped == 0
+
+
+def test_a_write_that_keeps_hitting_CXN39_on_an_open_backend_is_dropped(make, caplog):
+    h = make(manager=False, retry_max_s=0.01)
+    h.fake.store_fail_code = "CXN39"
+    h.fake.store_fail_n = 12
+    with caplog.at_level(logging.WARNING):
+        h.provider.sync_turn("slow-text", "a1")
+        wait_for(lambda: h.provider.dropped == 1)
+    assert "write_timeout" in caplog.text and "attempts=3" in caplog.text
+    assert "slow-text" not in caplog.text
+    h.fake.store_fail_n = 0
+    h.provider.sync_turn("u2", "a2")
+    assert [e[2] for e in stored(h)] == ["user: u2\n\nassistant: a2"]
+
+
+def test_a_CXN39_timeout_while_opening_is_retried_without_a_limit(make):
+    h = make(manager=False, retry_max_s=0.01)
+    real, left = h.provider._open_backend, [12]
+
+    def flaky(*a, **kw):
+        if left[0] > 0:
+            left[0] -= 1
+            raise ReadFailed("CXN39")
+        return real(*a, **kw)
+
+    h.provider._open_backend = flaky
+    h.provider.sync_turn("u", "a")
+    assert len(stored(h)) == 1 and h.provider.dropped == 0
+
+
+def test_sync_turn_with_non_str_content_never_raises(make):
+    h = make(manager=False)
+    assert h.provider.sync_turn(123, None) is None
+    assert h.provider.sync_turn(object(), "a") is None
+    h.provider._queue.join()
+    assert h.fake.episodes == []
 
 
 def test_an_outage_failure_resets_the_poison_count(make):
