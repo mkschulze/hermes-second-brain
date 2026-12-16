@@ -3,11 +3,15 @@
 # run the contract suite against newer Hermes versions (S-2).
 # usage: scripts/hermes-install-rehearsal [--advisory | --advisory-only]
 #   (none)          install the committed HEAD via file://, validate, load on the pinned Hermes,
-#                   load on Hermes v1.0.3 without reinstalling
+#                   prove that `hermes plugins update` refuses the pinned install and that
+#                   `plugins install --force --ref <new sha>` moves the pin (steps 7b/7c), then load on
+#                   Hermes v1.0.3 without reinstalling
 #   --advisory      the above, then `pytest -m hermes` against v1.0.3 and current main (never fails the script)
 #   --advisory-only only the advisory runs
 # Needs network (github.com for clones, pypi.org for Hermes' package manager). Never touches the real
 # home: HOME and HERMES_HOME point into a mktemp directory that is removed on exit.
+# The core `hermes update` is not run (it rewrites the Hermes checkout and needs the network): steps 7b/7c
+# are the accepted proxy for the update path over an installed, pinned plugin (Phase 6, amendment A-2).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,7 +32,14 @@ die() { echo "rehearsal: FAIL: $*" >&2; exit 1; }
 #    uv keeps its real cache and interpreters (explicit, so PM stays fast and `uv venv --python 3.14` works).
 export UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)"
 SCRATCH=$(mktemp -d)
-cleanup() { chmod -R u+w "$SCRATCH" 2>/dev/null || true; rm -rf "$SCRATCH" || rm -rf "$SCRATCH"; }
+cleanup() {
+  # a lingering Hermes child can recreate files under the scratch dir while rm runs (H-8): stop it first
+  pkill -f "$SCRATCH" 2>/dev/null || true
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$SCRATCH" >/dev/null 2>&1 || break; sleep 0.5; done
+  chmod -R u+w "$SCRATCH" 2>/dev/null || true
+  rm -rf "$SCRATCH" || { sleep 1; rm -rf "$SCRATCH"; }
+}
 trap cleanup EXIT
 : >"$SCRATCH/gitconfig"
 export GIT_CONFIG_GLOBAL="$SCRATCH/gitconfig" GIT_CONFIG_NOSYSTEM=1
@@ -64,6 +75,7 @@ print("loaded " + type(p).__name__)
 }
 
 run_rehearsal() {
+  local out rc=0
   # 2. --ref installs committed code only
   [ -z "$(git status --porcelain -- src/typedb_brain)" ] \
     || die "uncommitted changes under src/typedb_brain: commit first (--ref installs committed code only)"
@@ -75,7 +87,6 @@ run_rehearsal() {
 
   # 3. the documented release command, as a user runs it
   say "installing $repo#src/typedb_brain at $SHA"
-  local out rc=0
   out=$("$hermes" plugins install "$repo#src/typedb_brain" --ref "$SHA" --enable --yes-deps 2>&1 </dev/null) || rc=$?
   echo "$out"
   [ "$rc" -eq 0 ] || die "hermes plugins install exited $rc"
@@ -106,6 +117,32 @@ print(cfg_get(load_config(), "memory", "provider"))
 
   # 7. load on the pinned Hermes
   load_check "$py" "$REF" "v1.0.2"
+
+  # 7b. a pinned install is not updated in place: Hermes refuses and names the way to move the pin
+  rc=0
+  out=$("$hermes" plugins update typedb_brain 2>&1 </dev/null) || rc=$?
+  echo "$out"
+  [ "$rc" -ne 0 ] || die "hermes plugins update succeeded on a pinned install (expected a refusal)"
+  grep -q 'pinned to' <<<"$out" || die "plugins update did not refuse with the pinned message"
+  out=$("$hermes" plugins check-updates 2>&1 </dev/null) || die "hermes plugins check-updates failed: $out"
+  grep -q "pinned @ ${SHA:0:12}" <<<"$out" || { echo "$out"; die "check-updates does not show pinned @ ${SHA:0:12}"; }
+  say "pinned update refused"
+
+  # 7c. move the pin the documented way: install --force --ref <new SHA> from a scratch clone with one more commit
+  git clone -q "$REPO_ROOT" "$SCRATCH/repo2"
+  git -C "$SCRATCH/repo2" -c user.name=rehearsal -c user.email=rehearsal@invalid commit -q --allow-empty -m "rehearsal: second revision"
+  local sha2
+  sha2=$(git -C "$SCRATCH/repo2" rev-parse HEAD)
+  [[ "$sha2" =~ ^[0-9a-f]{40}$ ]] || die "second revision is not a 40-hex SHA: $sha2"
+  rc=0
+  out=$("$hermes" plugins install "file://$SCRATCH/repo2#src/typedb_brain" --force --ref "$sha2" --enable --yes-deps 2>&1 </dev/null) || rc=$?
+  echo "$out"
+  [ "$rc" -eq 0 ] || die "hermes plugins install --force --ref exited $rc"
+  if grep -q 'Could not prepare' <<<"$out"; then die "dependency failure: Could not prepare"; fi
+  out=$("$hermes" plugins check-updates 2>&1 </dev/null) || die "hermes plugins check-updates failed: $out"
+  grep -q "pinned @ ${sha2:0:12}" <<<"$out" || { echo "$out"; die "check-updates does not show pinned @ ${sha2:0:12}"; }
+  say "pin moved to $sha2 with --force --ref"
+  load_check "$py" "$REF" "v1.0.2 after the pin moved"
 
   # 8. upgrade: newer Hermes code, same HERMES_HOME, no install command. The venv gets the plugin's pins
   #    from pyproject.toml in place of PM's re-application (scope: not `hermes update`; Phase 6, research A4).
