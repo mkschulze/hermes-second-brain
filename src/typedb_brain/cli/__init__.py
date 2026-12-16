@@ -1,6 +1,10 @@
-"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes, audit-secrets."""
+"""The brain command (D-06): init, migrate, export, restore, recall, status, review, notes, audit-secrets, purge.
+
+purge reads the value only from a no-echo prompt (secret_fn, default getpass.getpass), before any connection.
+"""
 
 import argparse
+import getpass
 import json
 import os
 import stat
@@ -9,7 +13,7 @@ from pathlib import Path
 
 from ..adapters.typedb.connection import inspect_project, open_project
 from ..adapters.typedb.errors import BrainError, error_code
-from ..adapters.typedb.export import export_project
+from ..adapters.typedb.export import DEFAULT_EXPORT_ROOT, export_project
 from ..adapters.typedb.incident import read_texts, safe_ref
 from ..adapters.typedb.lifecycle import create_project_db, restore_project_db
 from ..adapters.typedb.migrate import migrate
@@ -31,6 +35,7 @@ from ..core.secrets import SecretFilter, detect, env_secret_values
 from ..infra.provision import ProvisionError, read_env_file
 from ..infra.settings import Settings, SettingsError, connect
 from . import notes as _notes
+from . import purge as _purge
 
 _ENV_FILE = Path(".env")
 _ENV_PREFIX = "TYPEDB_BRAIN_"
@@ -86,6 +91,23 @@ def _parser() -> argparse.ArgumentParser:
         help="scan every text attribute of a project database for secrets that slipped past the filter (never writes)",
     )
     audit.add_argument("slug", type=parse_slug)
+    purge = sub.add_parser(
+        "purge",
+        help="remove a secret or personal value from a project database and rebuild it; "
+        "the only command that deletes knowledge (the value is asked for with no echo)",
+    )
+    purge.add_argument("slug", type=parse_slug)
+    purge.add_argument(
+        "--export-root",
+        type=Path,
+        action="append",
+        help="where the clean export is written (default: ~/.local/share/typedb-brain/exports)",
+    )
+    purge.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="export, drop and restore even if nothing is found (an earlier purge stopped before its rebuild)",
+    )
     review = sub.add_parser(
         "review", help="walk the pending candidates: accept, reject, skip, quit"
     )
@@ -283,6 +305,7 @@ def main(
     settings: Settings | None = None,
     embedder=None,
     input_fn=input,
+    secret_fn=getpass.getpass,
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -299,7 +322,20 @@ def main(
             parser.error(str(e))
     driver = None
     try:
+        value = _purge.read_value(secret_fn) if args.command == "purge" else None
         driver = connect(settings if settings is not None else _settings(args.env_file))
+        if args.command == "purge":
+            return _purge.run(
+                driver,
+                naming,
+                args.slug,
+                value,
+                input_fn=input_fn,
+                export_roots=args.export_root or [DEFAULT_EXPORT_ROOT],
+                rebuild=args.rebuild,
+                out=sys.stdout,
+                err=sys.stderr,
+            )
         if args.command in ("status", "review", "notes"):
             return _curate(driver, args, naming, embedder, input_fn)
         if args.command == "audit-secrets":

@@ -1,0 +1,165 @@
+"""brain purge without a server: input refusal, masking, file scan, error printing (D-01, A-3)."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from secret_corpus import ANT, leaked
+
+from typedb_brain import cli
+from typedb_brain.cli import purge
+from typedb_brain.core.project import PRODUCTION_NAMING
+from typedb_brain.infra.settings import Settings
+
+SETTINGS = Settings("127.0.0.1:1", "u", "p")
+
+
+class DummyDriver:
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def no_connect(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("connect must not be called")
+
+    monkeypatch.setattr(cli, "connect", boom)
+
+
+def test_the_parser_accepts_no_value_argument(no_connect):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["purge", "ok", ANT], settings=SETTINGS)
+    assert exc.value.code == 2
+
+
+def test_a_short_value_is_refused_before_connecting(no_connect, capsys):
+    code = cli.main(["purge", "ok"], settings=SETTINGS, secret_fn=lambda p: "short")
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "8 characters" in err and "brain notes retract" in err
+    assert "short" not in err.replace("shorter", "")
+
+
+def test_the_prompt_hides_input_and_the_value_is_stripped():
+    prompts = []
+
+    def secret_fn(prompt):
+        prompts.append(prompt)
+        return "  \x00" + ANT + " \n"
+
+    assert purge.read_value(secret_fn) == ANT
+    assert "hidden" in prompts[0]
+
+
+def test_purge_help_lists_options_and_no_positional_value(capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["purge", "--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "--export-root" in out and "--rebuild" in out
+    assert "usage: brain purge [-h] [--export-root EXPORT_ROOT] [--rebuild] slug" in out
+
+
+FILLER = "filler " * 430
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        ANT + " is at the start",
+        "in the " + ANT + " middle",
+        "ends with " + ANT,
+        "upper " + ANT.upper() + " case",
+        "mixed " + ANT.swapcase() + " case",
+        FILLER + ANT + " " + FILLER,
+        FILLER + ANT,
+        ANT[:12] + ANT[12:] + "\n\n" + ANT,
+    ],
+)
+def test_mask_preview_never_shows_the_value(text):
+    result = purge.mask_preview(text, ANT)
+    assert not leaked(result, ANT, text)
+    assert len(result) <= 64
+    assert ANT.casefold() not in result.casefold()
+
+
+def test_mask_preview_marks_a_kept_occurrence():
+    assert "[value]" in purge.mask_preview("user said " + ANT, ANT)
+    assert "[value]" in purge.mask_preview(FILLER + ANT, ANT)
+    assert purge.mask_preview("nothing here", ANT) == "nothing here"
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("Straße-secret-1", "x STRASSE-SECRET-1 y"),
+        ("strasse-geheim", "x STRAßE-GEHEIM y"),
+        ("strasse-geheim", "Straße-Geheim"),
+    ],
+)
+def test_mask_preview_hides_a_casefold_only_match(value, text):
+    # casefold folds the sharp s to ss, re.IGNORECASE does not: the regex leaves the value in place
+    assert purge.mask_preview(text, value) == "[hidden]"
+
+
+def _windows(value, n=8):
+    return {value[i : i + n] for i in range(len(value) - n + 1)}
+
+
+@pytest.mark.parametrize("head", [20, 25, 26, 27, 28])
+def test_mask_preview_checks_before_truncating(head):
+    # the unmasked (casefold-only) value straddles the 28-character head cut
+    value = "Straße-geheim-Kp7"
+    text = "x" * head + "STRASSE-GEHEIM-KP7" + "y" * 40
+    result = purge.mask_preview(text, value)
+    assert result == "[hidden]"
+    folded = result.casefold()
+    assert not any(w.casefold() in folded for w in _windows(value))
+    assert not any(w.casefold() in folded for w in _windows("STRASSE-GEHEIM-KP7"))
+
+
+def test_value_forms_cover_both_json_escapings():
+    value = 'a"b\\c-ü-secret'
+    forms = purge.value_forms(value)
+    assert value in forms
+    assert json.dumps(value)[1:-1] in forms
+    assert json.dumps(value, ensure_ascii=False)[1:-1] in forms
+
+
+@pytest.mark.parametrize("ensure_ascii", [True, False])
+def test_file_contains_finds_an_escaped_value_in_either_encoding(
+    tmp_path, ensure_ascii
+):
+    value = 'Zq"83\\Pä-Secret'
+    path = tmp_path / "data.jsonl"
+    line = json.dumps({"c": "x " + value.upper() + " y"}, ensure_ascii=ensure_ascii)
+    path.write_text(line + "\n", encoding="utf-8")
+    assert purge.file_contains(path, value)
+    path.write_text(json.dumps({"c": "clean"}) + "\n", encoding="utf-8")
+    assert not purge.file_contains(path, value)
+
+
+def test_a_failing_find_carries_no_value(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "connect", lambda s, **k: DummyDriver())
+    monkeypatch.setattr(
+        purge,
+        "inspect_project",
+        lambda *a: SimpleNamespace(embedding=None, db_name="x"),
+    )
+    monkeypatch.setattr(purge, "open_project", lambda *a, **k: None)
+
+    def boom(*a, **k):
+        raise RuntimeError("driver echoed " + ANT)
+
+    monkeypatch.setattr(purge, "find_matches", boom)
+    code = cli.main(
+        ["purge", "ok"],
+        naming=PRODUCTION_NAMING,
+        settings=SETTINGS,
+        secret_fn=lambda p: ANT,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "failed (RuntimeError)" in captured.err
+    assert not leaked(captured.out + captured.err, ANT)
