@@ -22,14 +22,13 @@ A memory plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent)
 ## How it works
 
 ```mermaid
-flowchart LR
-    U([your message]) --> P[prefetch]
-    P -->|embed locally| V[(TypeDB<br/>per-project graph)]
-    V -->|similar notes + linked notes| B[fenced memory block<br/>max 3,000 chars]
+flowchart TD
+    U([your message]) --> P[prefetch: embed the message locally]
+    P --> V[(TypeDB: one graph per project)]
+    V -->|similar notes, then their linked notes| B[memory block, max 3,000 chars]
     B --> M([model call])
-    M --> T[turn done]
-    T -->|secret filter, background queue| V
-    T -.->|extraction, can be turned off| X[Hermes' aux LLM]
+    M -->|after the turn: secret filter, background write| V
+    M -.->|extraction, can be turned off| X[Hermes' aux LLM]
     X -.->|candidate notes| V
 ```
 
