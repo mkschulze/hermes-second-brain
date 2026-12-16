@@ -170,6 +170,43 @@ DROP_EMBEDDING = (
     "delete has $e of $n;"
 )
 
+# brain purge's mutations (STOR-08, D-02): the only deletes of knowledge, run only by
+# adapters/typedb/incident.py (test_structural pins that). A note still plays a @card(1) role while its
+# relations exist (CNT5), so DELETE_NOTE_RELATIONS runs first in the same transaction.
+DELETE_NOTE_RELATIONS = (
+    "given $i: string; "
+    "match $n isa note, has note_id == $i; $r isa $t, links ($n); "
+    "delete $r;"
+)
+DELETE_NOTE = "given $i: string; match $n isa note, has note_id == $i; delete $n;"
+REDACT_TRANSCRIPT = (
+    "given $i: string, $p: string; "
+    "match $e isa episode, has episode_id == $i; "
+    "update $e has transcript == $p;"
+)
+# concept names are @key: every concept gets its own placeholder (CNT9 otherwise)
+REDACT_CONCEPT_NAME = (
+    "given $o: string, $p: string; "
+    "match $c isa concept, has concept_name == $o; "
+    "update $c has concept_name == $p;"
+)
+# keyed by the old value, so one row rewrites every record that holds it
+REDACT_DECIDED_BY = (
+    "given $o: string, $p: string; "
+    "match $r isa review, has decided_by == $o; "
+    "update $r has decided_by == $p;"
+)
+REDACT_RETRACTED_BY = (
+    "given $o: string, $p: string; "
+    "match $r isa retraction, has retracted_by == $o; "
+    "update $r has retracted_by == $p;"
+)
+REDACT_RETRACTION_REASON = (
+    "given $o: string, $p: string; "
+    "match $r isa retraction, has retraction_reason == $o; "
+    "update $r has retraction_reason == $p;"
+)
+
 # --- extraction progress (migration 0003, R-1): one batch per job, state done only together with its notes ---
 
 INSERT_BATCH = (

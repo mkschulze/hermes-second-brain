@@ -1,6 +1,7 @@
-"""The only module that creates databases (D-07), in exactly two ways: init and restore.
+"""The only module that creates databases (D-07), in exactly two ways: init and restore. It also holds
+the only database delete besides init's own cleanup: drop_project_db, for brain purge's rebuild (D-03).
 
-tests/unit/test_structural.py enforces it.
+tests/unit/test_structural.py enforces both.
 """
 
 from collections.abc import Callable
@@ -16,6 +17,7 @@ from .connection import inspect_project, open_project
 from .errors import (
     InitFailed,
     ProjectExists,
+    ProjectMissing,
     RestoreFailed,
     error_code,
 )
@@ -184,6 +186,20 @@ def _restore_jsonl(
     counts = export.count_instances(driver, name, embedding.attribute)
     _check_counts(name, counts, footer)
     _check_counts(name, counts, manifest_counts)  # the independent counts of the export
+    return name
+
+
+def drop_project_db(driver, naming: NamePolicy, slug: str) -> str:
+    """Delete hermes_memory_<slug> and return its name.
+
+    Used only by brain purge's rebuild, after a clean export was written and verified (D-03): the
+    export is the way back. Besides create_project_db's cleanup of its own empty database, this is
+    the only database delete.
+    """
+    name = naming.db_name(slug)  # ValueError before any driver call
+    if not driver.databases.contains(name):
+        raise ProjectMissing(f"project database {name} does not exist")
+    driver.databases.get(name).delete()
     return name
 
 
