@@ -98,6 +98,9 @@ _MAX_POISON_ATTEMPTS = (
 _FINAL_DRAIN_S = (
     1.5  # shutdown: one last best-effort attempt at queued turns, within this budget
 )
+_MAX_TIMEOUTS = 3  # a write that times out (CXN39) on an opened Backend is dropped after this many tries (H-1)
+_CAPTURE_DRAIN_S = 2.0  # shutdown spools queued captures for at most this long (IN-13)
+_MAX_USED = 10_000  # recalled note ids waiting for their last_used_at write; the oldest goes first (T-06-02)
 _RESCAN_S = 30.0  # the extraction thread looks for spooled jobs it has not handled this often when idle
 _JOIN_S = 2.0  # shutdown waits at most this long for the writer
 _XJOIN_S = 1.0  # ... and this long for the extraction thread, so a hung LLM call costs shutdown 1 s (D-21)
@@ -260,6 +263,7 @@ class TypeDBBrainProvider(MemoryProvider):
         window_chars: int = 40_000,
         max_attempts: int = 5,
         xqueue_max: int = 64,
+        flush_s: float = 600.0,
     ) -> None:
         super().__init__()
         self._session_id = ""
@@ -315,6 +319,12 @@ class TypeDBBrainProvider(MemoryProvider):
         self._writer = None
         self._stop = threading.Event()
         self._final_by = 0.0  # monotonic time at which the writer stops its final drain
+        # note id -> latest recall time, flushed by the writer once per flush_s and at shutdown (D-12);
+        # insertion order is recency. Recall only records here and never writes (EVAL-09).
+        self._flush_s = flush_s
+        self._used: dict[str, datetime] = {}
+        self._used_lock = threading.Lock()
+        self._next_flush = 0.0
         self._counts_lock = threading.Lock()  # dropped, refused and _noticed
         self._tail = ""
         # guards _spooled, _periodic and _tail: the sync worker, the host's hook threads and the extract
@@ -681,9 +691,70 @@ class TypeDBBrainProvider(MemoryProvider):
         )
         if text:
             injected.update(n.note_id for n in notes)
+            self._note_used(n.note_id for n in notes)
             self._status = RecallStatus("typedb_brain", len(notes))
             self._mark(self._nudged, sid, True)
         return text
+
+    def _note_used(self, note_ids) -> None:
+        """Remember when these notes were recalled; no backend call (the writer flushes, D-12)."""
+        if self._ctx != "primary" or self._writer is None:
+            return
+        now = datetime.now(UTC)
+        with self._used_lock:
+            for nid in note_ids:
+                self._used.pop(nid, None)
+                self._used[nid] = now
+            self._cap_used()
+
+    def _cap_used(self) -> None:
+        # caller holds _used_lock
+        while len(self._used) > _MAX_USED:
+            del self._used[next(iter(self._used))]
+
+    def _flush_used(self, *, force: bool = False) -> None:
+        """Write the recall times, one multi-row write; the writer thread only, never raises (EVAL-09).
+
+        A failed flush keeps its entries for the next interval; a newer recall time wins.
+        """
+        now = time.monotonic()
+        if not force and now < self._next_flush:
+            return
+        self._next_flush = now + self._flush_s
+        with self._used_lock:
+            items, self._used = self._used, {}
+        if not items:
+            return
+        backend = None
+        try:
+            backend = self._get_backend("write")
+            backend.touch_last_used_many(items)
+        except (
+            TypeError,
+            ValueError,
+        ) as e:  # a bad batch must not come back every interval
+            log.warning(
+                "typedb_brain last_used flush dropped code=%s", type(e).__name__
+            )
+        except Exception as e:  # noqa: BLE001 - outage or absent database: try again next interval
+            log.warning("typedb_brain last_used flush failed code=%s", error_code(e))
+            self._drop_backend("write", backend)
+            with self._used_lock:
+                merged = dict(items)
+                for (
+                    nid,
+                    at,
+                ) in (
+                    self._used.items()
+                ):  # re-inserted last: insertion order stays recency
+                    merged.pop(nid, None)
+                    merged[nid] = max(at, items.get(nid, at))
+                self._used = merged
+                self._cap_used()
+
+    def _flush_final(self) -> None:
+        if time.monotonic() < self._final_by:
+            self._flush_used(force=True)
 
     def recall_status(self):
         return self._status
@@ -780,6 +851,14 @@ class TypeDBBrainProvider(MemoryProvider):
             or self._filter is None
         ):
             return
+        try:
+            self._store_turn(user_content, assistant_content, session_id, messages)
+        except Exception as e:  # noqa: BLE001 - a hook never raises into the host (H-7)
+            log.warning("typedb_brain sync_turn failed code=%s", error_code(e))
+
+    def _store_turn(
+        self, user_content, assistant_content, session_id, messages
+    ) -> None:
         u, a = strip_fences(user_content or ""), strip_fences(assistant_content or "")
         if not u.strip() and not a.strip():
             return
@@ -846,22 +925,29 @@ class TypeDBBrainProvider(MemoryProvider):
 
     def _write_loop(self) -> None:
         delay = min(_RETRY_FIRST_S, self._retry_max_s)
+        self._next_flush = time.monotonic() + self._flush_s
         while True:
             try:
                 item = self._queue.get(timeout=0.5)
             except queue.Empty:
                 if self._stop.is_set():
+                    self._flush_final()
                     return
+                self._flush_used()
                 continue
             if item is None:
                 self._queue.task_done()
+                self._flush_final()
                 return
             _label, write = item
-            poison = 0  # failures that are not an outage
+            poison = timeouts = (
+                0  # failures that are not an outage; timeouts on an opened Backend
+            )
             while True:
-                backend = None
+                backend, opened = None, False
                 try:
                     backend = self._get_backend("write")
+                    opened = True
                     write(backend)
                     delay = min(_RETRY_FIRST_S, self._retry_max_s)
                     break
@@ -879,6 +965,18 @@ class TypeDBBrainProvider(MemoryProvider):
                     # deterministic (schema, size, permission): bounded, so it cannot block every later
                     # turn (WR-03). `poison` counts consecutive deterministic failures only.
                     code = error_code(e)
+                    if opened and code == "CXN39":
+                        # a healthy connection whose write keeps timing out would block every later turn;
+                        # open failures never reach this count, so an outage stays unbounded (H-1)
+                        timeouts += 1
+                        if timeouts >= _MAX_TIMEOUTS:
+                            log.warning(
+                                "typedb_brain turn dropped code=CXN39 attempts=%d",
+                                timeouts,
+                            )
+                            self._count("dropped", "write_timeout")
+                            delay = min(_RETRY_FIRST_S, self._retry_max_s)
+                            break
                     if is_outage_code(code):
                         poison = 0
                     elif isinstance(e, WriteFailed) or not isinstance(e, BrainError):
@@ -896,6 +994,7 @@ class TypeDBBrainProvider(MemoryProvider):
                         return  # the turn stays counted as unstored
                     delay = min(delay * 2, self._retry_max_s)
             self._queue.task_done()
+            self._flush_used()
 
     def _count(self, which: str, why: str) -> None:
         """Count a lost turn and log (never the text) on the 1st, 2nd, 4th, 8th ... occurrence."""
@@ -1435,6 +1534,8 @@ class TypeDBBrainProvider(MemoryProvider):
     def _enqueue_pending(self) -> None:
         """Queue this project's spooled jobs this instance has not handled; other projects' and unreadable
         files are skipped and stay on disk, so they never use up the queue (WR-02)."""
+        if self._ctx != "primary":  # H-6: the context bound by the latest initialize()
+            return
         done = self._worker.attempted if self._worker is not None else (lambda _: False)
         try:
             for job_id in self._spool.pending(self._slug):
@@ -1470,6 +1571,8 @@ class TypeDBBrainProvider(MemoryProvider):
                 backend.close()
 
     def _extract_one(self, job_id: str) -> None:
+        if self._ctx != "primary":  # H-6
+            return
         backend = None
         try:
             backend = self._get_backend("extract")
@@ -1508,9 +1611,12 @@ class TypeDBBrainProvider(MemoryProvider):
         except Exception as e:  # noqa: BLE001 - nothing may escape a worker thread
             log.warning("typedb_brain extraction failed code=%s", error_code(e))
 
-    def _drain_captures(self) -> None:
-        """Spool the captures queued by the hooks; runs on the extract thread, and at shutdown (WR-07)."""
-        while True:
+    def _drain_captures(self, deadline: float | None = None) -> None:
+        """Spool the captures queued by the hooks; runs on the extract thread, and at shutdown (WR-07).
+
+        With a deadline (shutdown) no new capture is taken after it passes; the rest stays queued (IN-13).
+        """
+        while deadline is None or time.monotonic() < deadline:
             try:
                 item = self._cqueue.get_nowait()
             except queue.Empty:
@@ -1536,7 +1642,8 @@ class TypeDBBrainProvider(MemoryProvider):
             except queue.Full:
                 pass  # the loop ends on its own: _stop is set
             self._extractor.join(timeout=_XJOIN_S)
-            self._drain_captures()  # a capture queued behind a long job is still spooled before we go
+            # a capture queued behind a long job is still spooled before we go, within a budget
+            self._drain_captures(deadline=time.monotonic() + _CAPTURE_DRAIN_S)
         if self._writer is not None:
             self._writer.join(timeout=_JOIN_S)
         with self._backend_lock:

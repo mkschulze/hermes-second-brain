@@ -34,6 +34,12 @@ class FakeGraph:
         self.retractions: dict[str, tuple[str, bool]] = {}
         self.batches: dict[str, dict] = {}
         self.read_error: Exception | None = None  # knob: raised by every read
+        self.touches: list[
+            dict
+        ] = []  # one entry per touch_last_used_many call: {note_id: time}
+        self.touch_error: Exception | None = (
+            None  # knob: raised by touch_last_used_many
+        )
 
     # -- reads (GraphPort) ---------------------------------------------------------------
     def _read(self) -> None:
@@ -248,6 +254,12 @@ class FakeGraph:
             self.notes[note_id]["content"] = RETRACTED_CONTENT
             self.notes[note_id]["vector"] = None
         return True
+
+    def touch_last_used_many(self, items) -> int:
+        if self.touch_error is not None:
+            raise self.touch_error
+        self.touches.append(dict(items))
+        return len(items)
 
     def mark_batch(
         self,

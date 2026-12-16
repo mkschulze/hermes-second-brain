@@ -52,6 +52,7 @@ GRAPH_CALLS = frozenset(
         "pending_count",
         "record_review",
         "retract",
+        "touch_last_used_many",
     }
 )
 
