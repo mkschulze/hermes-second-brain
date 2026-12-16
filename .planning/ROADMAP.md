@@ -193,12 +193,12 @@ Plans:
   3. The heldout run is a single-use gate. Its command refuses to run without explicit confirmation and logs every run. Before it runs, the dev result vs the target threshold, the weakest query categories and a predicted pass/fail are reported, and the user explicitly confirms. The heldout result then meets the target hit rate with 0 cross-project leaks.
   4. **Human-verified:** User runs Hermes with `typedb_brain` in real sessions over a daily-driver period, and it correctly recalls facts from earlier sessions.
   5. A tagged release installs into Hermes via `hermes plugins install … --ref <40-char sha>`, so TaxOn can pin it. Its README states the data flow (extraction sends filtered conversation text to Anthropic) and the embedding model license.
-**Plans**: 11 plans
+**Plans**: 2/11 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 06-01-PLAN.md — Batched last_used_at (provider map, writer flush, multi-row touch) and writer hardening: bounded CXN39 retry, guarded sync_turn, budgeted capture drain, _ctx rechecks
-- [ ] 06-02-PLAN.md — `brain audit-secrets` over every string attribute (schema-derived coverage, detect() by pattern kind, value never printed); masked drafts refused; embedding instance count around a redacting retract
+- [x] 06-01-PLAN.md — Batched last_used_at (provider map, writer flush, multi-row touch) and writer hardening: bounded CXN39 retry, guarded sync_turn, budgeted capture drain, _ctx rechecks
+- [x] 06-02-PLAN.md — `brain audit-secrets` over every string attribute (schema-derived coverage, detect() by pattern kind, value never printed); masked drafts refused; embedding instance count around a redacting retract
 - [ ] 06-06-PLAN.md — Single-use heldout gate command (report without the flag, logged confirmed run, --again), the 1k/10k/50k volume test with the slow marker, and the user's decision on the 50k latency (checkpoint)
 
 **Wave 2** *(blocked on Wave 1 completion)*
@@ -236,4 +236,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
-| 6. Hardening & Release Gates | 0/11 | Not started | - |
+| 6. Hardening & Release Gates | 2/11 | In Progress | - |
