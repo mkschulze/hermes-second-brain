@@ -33,7 +33,7 @@
 - [x] **STOR-05**: Notes may carry `external_ref` IDs pointing to entities in external systems (e.g. the tax knowledge graph); refs are never dereferenced automatically
 - [x] **STOR-06**: Schema changes run through a versioned migration runner (`brain migrate`); the plugin checks `schema_version` and stays inert on mismatch
 - [x] **STOR-07**: User can retract a note: content and vector are redacted, node, links and history stay, note leaves recall
-- [ ] **STOR-08**: User can run `brain purge` for a secret/PII incident — the single documented exception to never-delete, covering the project database, `brain export` directories and the extraction spool; the purge runbook lists the other copies (Hermes' session store, Time Machine, Docker volume snapshots, user copies) to clear by hand
+- [x] **STOR-08**: User can run `brain purge` for a secret/PII incident — the single documented exception to never-delete, covering the project database, `brain export` directories and the extraction spool; the purge runbook lists the other copies (Hermes' session store, Time Machine, Docker volume snapshots, user copies) to clear by hand
 
 ### Recall
 
@@ -133,7 +133,7 @@
 | STOR-05 | Phase 2 | Complete |
 | STOR-06 | Phase 2 | Complete |
 | STOR-07 | Phase 5 | Complete |
-| STOR-08 | Phase 6 | Pending |
+| STOR-08 | Phase 6 | Complete |
 | RECL-01 | Phase 4 | Complete |
 | RECL-02 | Phase 3 | Complete |
 | RECL-03 | Phase 3 | Complete |
