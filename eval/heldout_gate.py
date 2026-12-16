@@ -131,6 +131,17 @@ def _head() -> str:
     )
 
 
+def _dirty() -> bool | None:
+    """Whether src/ or eval/ differ from HEAD (what the run measured is not what HEAD says); None when unknown."""
+    out = subprocess.run(
+        ["git", "-C", str(_HERE.parent), "status", "--porcelain", "--", "src", "eval"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return bool(out.stdout.strip()) if out.returncode == 0 else None
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -176,7 +187,7 @@ def run_gate(
         print(f"refused: manifest {manifest_path} is malformed", file=sys.stderr)
         return 1
     head = _head()
-    base = {"head": head, "manifest_sha256": manifest["sha256"]}
+    base = {"head": head, "dirty": _dirty(), "manifest_sha256": manifest["sha256"]}
     append_run(
         log, {"event": "started", "at": _now().isoformat(), "again": again, **base}
     )
@@ -226,6 +237,7 @@ def run_gate(
         "cross_project_leaks": cross,
         "verdict": verdict,
         "head": head,
+        "dirty": base["dirty"],
         "again": again,
     }
     stamp = _now().strftime("%Y%m%dT%H%M%SZ")

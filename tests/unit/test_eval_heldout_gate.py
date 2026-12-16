@@ -210,3 +210,15 @@ def test_missing_dev_result_names_the_file(sealed, tmp_path, capsys):
 
 def test_missing_runs_is_zero_prior_runs(tmp_path):
     assert heldout_gate.prior_runs(tmp_path / "runs.jsonl") == []
+
+
+@pytest.mark.parametrize("dirty", [True, False, None])
+def test_the_run_records_whether_the_tree_was_dirty(
+    sealed, tmp_path, monkeypatch, dirty
+):
+    monkeypatch.setattr(heldout_gate, "_dirty", lambda: dirty)
+    assert _gate(sealed, tmp_path, monkeypatch, _result()) == 0
+    started, finished = (json.loads(x) for x in _log(sealed).read_text().splitlines())
+    assert started["dirty"] is dirty and finished["dirty"] is dirty
+    (out,) = (tmp_path / "results").glob("heldout-*.json")
+    assert json.loads(out.read_text())["gate"]["dirty"] is dirty
