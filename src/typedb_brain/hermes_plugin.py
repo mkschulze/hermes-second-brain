@@ -406,8 +406,16 @@ class TypeDBBrainProvider(MemoryProvider):
         # exactly as passed: None when absent, so a missing context never counts as "primary" (R-4)
         self._ctx = kwargs.get("agent_context")
         self._notice = kwargs.get("notice_callback")
+        previous = (self._slug, self._settings)
         self._slug, self._settings, problem = self._resolve()
         self._disabled = problem is not None
+        if previous != (self._slug, self._settings):
+            # a cached Backend is bound to the previous project's database: never reuse it (WR-03)
+            with self._backend_lock:
+                stale = list(self._backends.values())
+                self._backends.clear()
+            for backend in stale:
+                backend.close()
         if self._disabled:
             return
         try:
@@ -846,6 +854,7 @@ class TypeDBBrainProvider(MemoryProvider):
         # D-21: gated on the context bound by the latest initialize(), not on a writer from an earlier one
         if (
             self._closed
+            or self._disabled
             or self._ctx != "primary"
             or self._writer is None
             or self._filter is None
@@ -1312,6 +1321,7 @@ class TypeDBBrainProvider(MemoryProvider):
     def _hooks_ready(self) -> bool:
         return (
             not self._closed
+            and not self._disabled
             and self._ctx == "primary"
             and self._writer is not None
             and self._extractor is not None
