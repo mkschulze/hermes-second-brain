@@ -250,6 +250,9 @@ class Backend:
             lambda: self._repo.record_review(note_id, decision, decided_by=decided_by)
         )
 
+    def touch_last_used_many(self, items) -> int:
+        return self._write(lambda: self._repo.touch_last_used_many(items))
+
     def retract(
         self,
         note_id: str,

@@ -11,7 +11,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from typedb.driver import TransactionType, TypeDBDriverException
@@ -39,6 +39,8 @@ from .values import UtcDatetime, utc_now
 log = logging.getLogger(__name__)
 
 Query = Callable[..., int]
+
+_TOUCH_CHUNK = 200  # rows per TOUCH_LAST_USED query in touch_last_used_many
 
 
 def run_write(
@@ -413,6 +415,19 @@ class Repository:
         """Replaces last_used_at, the one routine change a note sees. False for a missing note."""
         row = [{"i": parse_id(note_id), "t": _utc(at)}]
         return self._write(lambda q: q(queries.TOUCH_LAST_USED, row)) > 0
+
+    def touch_last_used_many(self, items: Mapping[str, dtm.datetime]) -> int:
+        """touch_last_used for many notes in one transaction; the number of notes updated (EVAL-09).
+
+        An absent note updates nothing. An empty mapping sends nothing: no zero-row given list (QEX23).
+        """
+        rows = [{"i": parse_id(nid), "t": _utc(at)} for nid, at in items.items()]
+        if not rows:
+            return 0
+        chunks = [rows[i : i + _TOUCH_CHUNK] for i in range(0, len(rows), _TOUCH_CHUNK)]
+        return self._write(
+            lambda q: sum(q(queries.TOUCH_LAST_USED, chunk) for chunk in chunks)
+        )
 
     def retract(
         self,

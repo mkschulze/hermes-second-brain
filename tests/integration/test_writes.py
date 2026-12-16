@@ -89,7 +89,16 @@ def test_touch_last_used_many_updates_each_note_in_one_write(repo, db, secret_fi
     assert repo.touch_last_used_many({"n1": T, "n2": t2, "absent-1": LATER}) == 2
     [r1] = db.read(READ_LAST_USED, [{"i": "n1"}])
     [r2] = db.read(READ_LAST_USED, [{"i": "n2"}])
-    assert r1["t"].startswith("2026-12-13T12:30:45.123456")
-    assert r2["t"].startswith("2026-12-13T14:30:45.123456")
+    assert str(r1["t"]).startswith("2026-12-13T12:30:45.123456")
+    assert str(r2["t"]).startswith("2026-12-13T14:30:45.123456")
     assert repo.touch_last_used_many({"absent-1": T}) == 0
     assert repo.touch_last_used_many({}) == 0
+
+
+def test_touch_last_used_many_splits_into_chunks(repo, db, secret_filter, monkeypatch):
+    monkeypatch.setattr("typedb_brain.adapters.typedb.repository._TOUCH_CHUNK", 1)
+    for nid in ("n1", "n2", "n3"):
+        add(repo, secret_filter.clean(nid), note_id=nid)
+    assert repo.touch_last_used_many({"n1": T, "n2": T, "n3": LATER}) == 3
+    [r3] = db.read(READ_LAST_USED, [{"i": "n3"}])
+    assert str(r3["t"]).startswith("2026-12-14T12:30:45.123456")
