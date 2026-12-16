@@ -2,112 +2,56 @@
 phase: 06-hardening-release-gates
 reviewed: 2026-12-16T00:00:00Z
 depth: standard
-files_reviewed: 49
+files_reviewed: 7
 files_reviewed_list:
-  - .gitignore
-  - README.md
-  - docs/runbooks/purge.md
-  - eval/heldout_gate.py
-  - pyproject.toml
-  - scripts/hermes-install-rehearsal
-  - src/typedb_brain/adapters/typedb/export.py
-  - src/typedb_brain/adapters/typedb/incident.py
-  - src/typedb_brain/adapters/typedb/lifecycle.py
-  - src/typedb_brain/adapters/typedb/queries.py
-  - src/typedb_brain/adapters/typedb/repository.py
-  - src/typedb_brain/backend.py
-  - src/typedb_brain/cli/__init__.py
-  - src/typedb_brain/cli/purge.py
-  - src/typedb_brain/cli/spool.py
-  - src/typedb_brain/core/secrets.py
-  - src/typedb_brain/extraction/pipeline.py
-  - src/typedb_brain/extraction/schema.py
-  - src/typedb_brain/extraction/spool.py
   - src/typedb_brain/hermes_plugin.py
-  - tests/fake_graph.py
-  - tests/hermes_contract/fakes.py
-  - tests/hermes_contract/test_drills.py
-  - tests/hermes_contract/test_extraction_hooks.py
-  - tests/hermes_contract/test_last_used.py
-  - tests/hermes_contract/test_sync_turn.py
-  - tests/hermes_e2e/conftest.py
-  - tests/integration/test_audit_secrets.py
-  - tests/integration/test_extraction_store.py
-  - tests/integration/test_heldout_gate.py
-  - tests/integration/test_incident_purge.py
-  - tests/integration/test_purge.py
-  - tests/integration/test_purge_rehearsal.py
-  - tests/integration/test_spool_cli.py
-  - tests/integration/test_volume.py
-  - tests/integration/test_writes.py
-  - tests/past_filter.py
-  - tests/unit/test_cli.py
-  - tests/unit/test_cli_purge.py
-  - tests/unit/test_cli_spool.py
-  - tests/unit/test_eval_heldout_gate.py
-  - tests/unit/test_extraction_schema.py
-  - tests/unit/test_migrations.py
-  - tests/unit/test_pipeline.py
-  - tests/unit/test_readme.py
-  - tests/unit/test_runbook.py
-  - tests/unit/test_secrets.py
-  - tests/unit/test_spool.py
-  - tests/unit/test_structural.py
+  - tests/hermes_contract/test_reinitialize.py
+  - src/typedb_brain/extraction/spool.py
+  - src/typedb_brain/cli/purge.py
+  - src/typedb_brain/cli/__init__.py
+  - eval/heldout_gate.py
+  - docs/runbooks/purge.md
 findings:
   critical: 0
-  warning: 4
-  info: 4
-  total: 8
+  warning: 0
+  info: 7
+  total: 7
+  necessity: 0
 status: issues_found
 ---
 
-# Phase 6: Code Review Report
+# Phase 6: Code Review Report (iteration 3, final re-review of the WR-05 / WR-06 latch)
 
 **Reviewed:** 2026-12-16
 **Depth:** standard
-**Files Reviewed:** 49
-**Status:** issues_found
+**Files Reviewed:** 7
+**Status:** issues_found (Info only; no Critical, no Warning)
 
 ## Summary
 
-Production source (purge, incident, export, spool, plugin, secrets, heldout gate, rehearsal script) was read in full and traced; the Phase 6 diff against 86591ee was read line by line. Tests were skimmed for reliability (sleeps, skips, tautologies) and spot-read where they pin behaviour; only the two test findings below matter. No injection, SQL/TypeQL, path-traversal or hardcoded-secret problem was found: every TypeQL value goes through given rows, identifiers come from enums, and no printed text in purge carries the value (the audit's R-1/R-2 residuals were not re-raised).
+Scope: commit 33c3396 (the only change since c245a71), read as a diff and then against the whole of `hermes_plugin.py`: `initialize`, `_latch`, `_get_backend`, `_drop_backend`, the writer (`_drain`, `_write_loop`, `_pause`, `_flush_used`), the recall path (`prefetch`, `_warm`, `handle_tool_call`, `_read`), every capture hook (`_capture`, `_capture_now`, `on_memory_write`, `_submit`), the extraction thread (`_extract_loop`, `_extract_one`, `_enqueue_pending`, `_wait_embedder`) and `shutdown`. `tests/hermes_contract/test_reinitialize.py` was run: 5 passed. No `.env` file and no heldout data file was read. Files outside `hermes_plugin.py` and its test have not changed since the iteration-2 review (`git diff c245a71 HEAD --stat` lists only those two), so IN-01..IN-04 are carried forward unchanged.
 
-The real defects are behavioural: one silent extraction-loss bug in the spool (confirmed by running it), one purge CLI/runbook mismatch that can make purge report success while a plaintext copy remains in the default spool or export directory, one latent project-isolation hole on re-`initialize()`, and a heldout-gate provenance gap. Candidates for the v0.1.1 patch: WR-01 and WR-02 first.
+### Disposition of every previously listed finding
 
-Ruff (F, B) is clean on src/ and eval/; two B905 (`zip` without `strict`) in tests/past_filter.py-style test helpers only.
+| ID | Verdict | Why |
+|----|---------|-----|
+| WR-05 (queued / in-flight work written to the NEW project) | RESOLVED | A slug change, or a lost slug, after a project was bound now runs `_latch()`: `_latched` and `_disabled` are set under `_backend_lock`, the cached backends are closed and cleared, and `_queue`, `_xqueue` and `_cqueue` are emptied. `_get_backend` refuses to open or cache anything once latched, both before the open and again before `setdefault`. The writer checks `_latched` at the top of every attempt and again in its failure handler. `_slug` and `_settings` are deliberately left at the OLD values, so a racing open can only target the old project. I found no path left that writes old text into another project's database (traced below). |
+| WR-06 (stale `ExtractionWorker`) | RESOLVED | `_latch` sets `_worker = None` and empties `_xqueue` and `_cqueue`. `_extract_one` and `_enqueue_pending` return at once when latched, so no job of either project is extracted or re-queued by the rescan. See IN-08 for a benign race that can rebuild a worker object after the latch; it is bound to the old slug and unreachable. |
+| IN-05 (vacuous assertion, test blind to queued work) | RESOLVED | The `old and opened == [] or opened` line is gone. The four new tests queue a turn behind a blocked write, retry through an outage across the switch, and hold an extraction job on a gated LLM across the switch. Each uses a per-slug fake so a write to the wrong project is visible (`other.opens == 0`, `other.backend.episodes == []`). The retry test is the one that discriminates the writer's `_latched` check; the queued-turn test discriminates the queue drain. Run result: 5 passed. |
+| IN-01 | STILL OPEN (unchanged) | See below. |
+| IN-02 | STILL OPEN (unchanged) | See below. |
+| IN-03 | STILL OPEN (unchanged) | See below. |
+| IN-04 | STILL OPEN (unchanged) | See below. |
 
-## Warnings
+### The latch, checked as asked
 
-### WR-01: Spool jobs containing U+2028, U+2029 or U+0085 can never be loaded (silent, permanent loss of that extraction window)
+**Any path that still writes old-project text into a different project's database: none found.** Every write enters through `_get_backend` (writer, `_flush_used`, extraction, tools via `_read`, warm-up) or through a closure run by the writer. `_get_backend` raises `ReadFailed("CLOSED")` under the lock once latched; a backend opened before the latch but cached after it is closed and discarded (`winner is None`). The `_open_backend(self._settings, ..., self._slug)` call reads the OLD values because the latch never assigns them. Items enqueued after the drain (a `sync_turn` that passed its `_disabled` check just before the latch, `process(enqueue=...)` from an in-flight extraction) sit in `_queue` and are dropped by the writer's top-of-loop check. Captures finishing after the latch spool a job labelled with the OLD slug (correct project) and `_hooks_ready()` blocks new ones. `_enqueue_pending` no longer re-queues them.
 
-**File:** `src/typedb_brain/extraction/spool.py:131,200` (writer at 180-194)
-**Issue:** `Spool.write` serialises each line with `json.dumps(..., ensure_ascii=False)`, which does not escape U+0085, U+2028 or U+2029. `Spool.load` and `scrub_job` then read with `str.splitlines()`, which does split on those three characters. A turn whose text contains one of them (common in text pasted from web pages, PDFs, JS/JSON source) is cut mid-string into an invalid JSON fragment. Reproduced:
+**Races between `initialize()` and the writer / extraction threads:** the check-then-act windows (writer between the `_latched` check and `_get_backend`; extract thread between `_get_backend` and `self._worker.process`) all end in a raised `ReadFailed` or `AttributeError` that the existing handlers absorb, or in a closed backend. A write that is already executing on the old backend when it is closed raises, then hits `if self._latched: continue` and is dropped; one that finished first lands in the OLD project, which is correct. The only way a late `_used` flush survives is the writer having swapped `_used` out before the latch; `_flush_used` then fails on `_get_backend`, merges the old ids back, and retries (and logs) each interval without ever writing. Harmless, noisy.
 
-```
-s.write(Job(..., turns=(Turn(0,"user","hello\u2028world ...", ...),)))
-s.load(job_id)   # -> None
-```
+**Deadlock / writer that never exits:** none. `_latch` holds `_backend_lock` only for flag and dict work, closes backends and drains queues outside it, and `_post_notice` calls the host callback outside `_counts_lock`. The writer's retry loop breaks to `task_done()` on the latch; its only wait, `_pause`, is woken by `_stop`, so it can lag a switch by at most `retry_max_s` and never blocks shutdown. If `_latch` swallows a shutdown sentinel from `_queue` or `_xqueue`, the writer and the extract thread still end on `_stop` plus an empty queue. After the latch the queue is empty, so `shutdown()`'s `unstored` is 0 and `join` returns promptly. The warm thread's failure after the latch cannot post `typedb_brain.down` (suppressed by `_post_notice`).
 
-`load` returns `None`, `ExtractionWorker.process` maps that to `"missing"` without adding the id to `_attempted`, the file stays in `jobs/`, and `_enqueue_pending` re-queues it every 30 s for the life of the session. Nothing is logged, the window is never extracted, and because `job_id_for(keys)` is deterministic, `Spool.write` ("same id means same content") never replaces it. The same `splitlines()` in `scrub_job` makes purge raise "not a job file", so a poisoned job is deleted rather than rewritten (safe, but a side effect of the same bug).
-**Fix:** read line-wise on `\n` only, e.g. `path.read_text(encoding="utf-8").split("\n")` (drop the trailing empty element), in both `Spool.load` and `scrub_job`; add a unit test with a turn text of `"a\u2028b\u2029c\x85d"` that round-trips through `write`/`load`.
-
-### WR-02: `--export-root` / `--spool-root` replace the default locations, but the runbook tells the user to add them; purge can exit 0 with plaintext left behind
-
-**File:** `src/typedb_brain/cli/__init__.py:382-383`, `docs/runbooks/purge.md:25`
-**Issue:** `export_roots=args.export_root or [DEFAULT_EXPORT_ROOT]` and `spool_roots=args.spool_root or default_spool_roots()` drop the default when any flag is given. The runbook says "Add `--export-root DIR` for every directory you wrote exports into with `brain export --out`, and `--spool-root DIR` ... for the extraction spool of every other Hermes profile; the default spool is ...", which reads as additive. A user following it with a custom `--out` directory (and never the default root) will not scan or clean `~/.local/share/typedb-brain/exports`; a user with a second profile who passes `--spool-root other` will not scan the active profile's spool. Both cases finish with "purged ... files: ..." and exit 0 while the secret remains on disk in the unscanned root. The clean export also lands in `export_roots[0]`, i.e. the custom directory, not the default. The scanned roots are printed, but only before the confirm prompt, and nothing warns that the default root was skipped.
-**Fix:** make the flags additive: `export_roots = [DEFAULT_EXPORT_ROOT, *(args.export_root or [])]` (keep the clean-export target explicit, e.g. first user-given root else the default) and `spool_roots = [*default_spool_roots(), *(args.spool_root or [])]`; update the `--help` text to say "in addition to the default". If the replace semantics are intended, change the runbook to say so and print a warning line when the default root is not among the scanned roots.
-
-### WR-03: A second `initialize()` that fails to resolve config leaves the provider writing, and a changed slug keeps writing to the old project's database
-
-**File:** `src/typedb_brain/hermes_plugin.py:402-411, 847-853, 1312-1320, 456-476`
-**Issue:** `initialize()` sets `self._slug, self._settings, problem = self._resolve()` and returns early when `problem` is set, but it leaves `self._filter`, `self._writer`, `self._ctx` and the cached `self._backends` untouched. The gates in `sync_turn` and `_hooks_ready` (capture, mirror) check `_filter`/`_writer`/`_ctx` but not `_disabled`, whereas `prefetch`, `on_turn_start` and `handle_tool_call` do. Consequences if Hermes re-initialises the same instance (the code comments cite D-21 "initialize may run again"): (a) after a failed re-resolve, turns keep being enqueued and spooled with `project=None` / `self._slug=None`; (b) if the re-resolve succeeds with a different slug, `_get_backend` returns the already cached backend, which is bound to the previous project's database, so new turns go to the wrong project. That is the one property the project calls its core value (no cross-project leakage). Whether Hermes actually re-initialises an instance with a changed `memory.project` was not verified; the contract notes say a new instance per load, so this is latent.
-**Fix:** at the top of `initialize()`, if the resolved slug/settings differ from the current ones, close and clear `self._backends` (under `_backend_lock`); add `self._disabled` to the `sync_turn` and `_hooks_ready` guards.
-
-### WR-04: The heldout gate records HEAD but not whether the working tree is dirty
-
-**File:** `eval/heldout_gate.py:122-131, 178-179, 222-230`
-**Issue:** The gate guards against recall-config drift (`config_matches`) but `_head()` only runs `git rev-parse HEAD`. A confirmed run on a tree with uncommitted retrieval, extraction or embedding changes is logged as if it ran on that commit, in both `runs.jsonl` and the committed result file. For a single-use measure whose docstring says "the heldout measures; it never trains", the provenance of what was measured is the evidence. (The v0.1.0 run is already done; this is for any `--again` run and for the audit trail.)
-**Fix:** also run `git status --porcelain -- src eval` and either refuse a confirmed run on a dirty tree or record `"dirty": true` in `base` and in `result["gate"]`.
+**Can recall still return the old project's notes in the new project's session:** no. `prefetch` returns `""` on `_disabled` (set by the latch), `handle_tool_call` refuses, `get_tool_schemas` returns `[]`, and any recall thread that is already running fails on a closed or refused backend. `_disabled` is never cleared after the latch (the only other assignment is in the early-returned part of `initialize`). The one residual is a recall that had already finished on the old backend a moment before `_latch` ran; its text goes to the old session that issued it, because the host cannot call the new session's `prefetch` before `initialize()` returns.
 
 ## Info
 
@@ -134,6 +78,24 @@ s.load(job_id)   # -> None
 **File:** `docs/runbooks/purge.md:36-40`
 **Issue:** "restore failed, or the process died after `clean export: DIR`: restore from that directory" is only right when the database was already dropped. If the process died between the clean export and the drop (or the drop failed), the database still exists and `restore_project_db` raises `ProjectExists`; the right action is `brain purge SLUG --rebuild` (the next bullet). The purge command's own failure messages do distinguish the cases; the runbook merges them.
 **Fix:** split the bullet: "database gone -> `brain restore`; database present -> `brain purge SLUG --rebuild`".
+
+### IN-06: The latch discards queued work without counting or logging it
+
+**File:** `src/typedb_brain/hermes_plugin.py:424-430` (drain), `:431` and `:542` (notice)
+**Issue:** The drain loop calls `get_nowait()` and `task_done()` but never `self._count("dropped", ...)`, so up to `queue_max` queued episodes plus queued tool writes (`remember`, `review`, `link`) and captures vanish with no log line and no entry in the `dropped` total that `shutdown()` reports. The only trace is the user notice, and `_post_notice` returns early when `self._notice is None`. Note `initialize()` has already replaced `self._notice` with the SECOND call's `notice_callback` before the latch runs, so a second `initialize()` that passes none leaves the whole latch silent. This is data the user believes was stored (an accepted `remember` returned `queued: true`).
+**Fix:** count what was drained (`self._count("dropped", "project_switch")` once per item, or one `log.warning("typedb_brain latched project_switch dropped=%d", n)`), and log the latch itself unconditionally so it does not depend on the UI callback.
+
+### IN-07: A lost slug latches as hard as a changed slug, so one transient config or secret read failure ends memory for the session and discards the queue
+
+**File:** `src/typedb_brain/hermes_plugin.py:443-446`
+**Issue:** `_resolve()` returns `slug = None` for every problem (`_CONFIG_UNREADABLE`, `_SECRETS_UNREADABLE`, a missing password), so `slug != self._slug` is true and the latch fires. The cross-project hazard exists only when the slug resolves to a DIFFERENT non-None value; a lost slug cannot write anywhere, and the old WR-03 behaviour recovered on the next good `initialize()`. The fixer flagged this as a deliberate, stricter rule (06-REVIEW-FIX.md, "Needs human verification"); it is a robustness trade-off, not a bug, and the trigger (a live instance re-initialized after a failed read) is outside the documented per-load-instance contract. Rated Info for that reason.
+**Fix:** if kept simple, leave as is and document it. If recovery is wanted: on a lost slug set `_disabled = True` and close backends but do not latch; latch only when a non-None slug differs from the bound one, and let a return to the same slug re-enable. Keep the queue (it is still the old project's, bound to the old `_slug`) rather than draining it.
+
+### IN-08: Two benign check-then-act races leave the latch's invariants slightly weaker than the commit message states
+
+**File:** `src/typedb_brain/hermes_plugin.py:1640-1648` (worker rebuild), `:448` (`_disabled` assignment)
+**Issue:** (a) `_extract_one` can pass `_get_backend("extract")` just before the latch, then see `self._worker is None` after `_latch` cleared it and assign a new `ExtractionWorker(project=self._slug, ...)` outside any lock, contradicting "never rebuilt". The worker is bound to the OLD slug, its backend is closed, and every later entry returns on `_latched`, so nothing can use it. (b) A second `initialize()` running concurrently with the one that latches could execute `self._disabled = problem is not None` after the latch and clear `_disabled`; `_latched` (checked in `_get_backend`, the writer and `_extract_one`) still blocks every database access, but `sync_turn`, `_hooks_ready` and `prefetch` gate on `_disabled` only and would then do filter and spool work for nothing. Neither is reachable in the documented contract (one `initialize` at a time per instance).
+**Fix:** in `_extract_one`, re-check `self._latched` after `_get_backend` and before assigning the worker; in `initialize`, make the `_disabled` assignment `self._disabled = problem is not None or self._latched`. Optional.
 
 ---
 
