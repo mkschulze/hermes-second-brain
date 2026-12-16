@@ -71,6 +71,9 @@ RETRACTIONS = (
 )
 
 
+EMBEDDING_INSTANCES = "match $e isa embedding; reduce $total = count($e);"
+
+
 def counts(db):
     return {
         t: db.read(queries.count_query(t))[0]["total"] for t in queries.COUNTED_TYPES
@@ -238,9 +241,12 @@ def test_redacting_retraction_removes_content_and_vector_but_keeps_the_graph(
     repo.add_derivation("n1", source_kind=SourceKind.SESSION, source_id="s1")
     [kept] = db.read(NOTE_TEXT, [{"i": "n1"}])
     before = counts(db)
+    vectors_before = db.read(EMBEDDING_INSTANCES)[0]["total"]
     assert repo.retract(
         "n1", retracted_by="cli:cell", reason=clean(secret_filter, "wrong")
     )
+    # the attribute instance (and with it the HNSW entry) is gone, not just the owner pair (H-3)
+    assert db.read(EMBEDDING_INSTANCES)[0]["total"] == vectors_before - 1
     [row] = db.read(NOTE_TEXT, [{"i": "n1"}])
     assert row["c"] == RETRACTED_CONTENT and row["h"] == kept["h"]
     assert db.read(NOTE_EMBEDDING, [{"i": "n1"}]) == []
@@ -253,6 +259,9 @@ def test_redacting_retraction_removes_content_and_vector_but_keeps_the_graph(
     assert "n1" not in raw and "n1" not in recall
     assert "n1" not in {r["i"] for r in db.read(RECALLABLE)}
     assert "n9" in {r["i"] for r in db.read(RECALLABLE)}
+    assert (
+        "n9" in _hits(driver, project_slug, V3)[0]
+    )  # the other note's vector is still indexed
     assert not repo.retract("n1", retracted_by="cli:cell")
     assert not repo.add_note(
         "n1",

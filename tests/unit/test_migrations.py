@@ -1,7 +1,9 @@
 import pytest
 
 from typedb_brain.adapters.typedb.queries import (
+    CLOSED_ATTRIBUTES,
     SCHEMA_VERSION,
+    STRING_ATTRIBUTES,
     Migration,
     load_migrations,
 )
@@ -42,3 +44,28 @@ def test_package_ships_migrations_one_to_three():
         (3, "extraction"),
     ]
     assert SCHEMA_VERSION == 3
+
+
+def test_string_attributes_are_parsed_from_the_schema_files():
+    assert len(STRING_ATTRIBUTES) == 24
+    assert STRING_ATTRIBUTES >= {
+        "content",
+        "transcript",
+        "concept_name",
+        "external_ref",
+        "retraction_reason",
+        "retracted_by",
+        "decided_by",
+        "session_id",
+        "model_id",
+        "batch_key",
+        "message_key",
+        "embedding_query_prefix",
+    }
+    assert not STRING_ATTRIBUTES & {"recorded_at", "schema_version", "embedding"}
+    assert CLOSED_ATTRIBUTES == {
+        "origin",
+        "decision",
+        "extraction_state",
+        "evidence_role",
+    }

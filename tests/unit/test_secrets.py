@@ -9,6 +9,7 @@ from secret_corpus import (
     ALNUM,
     ANT,
     BENIGN,
+    GHP,
     SINGLE,
     SPLIT,
     SPLIT_WINDOWS,
@@ -23,6 +24,7 @@ from typedb_brain.core.secrets import (
     CleanText,
     FilterRefused,
     SecretFilter,
+    detect,
     ensure_clean,
     env_secret_values,
     redact,
@@ -251,3 +253,32 @@ def test_over_limit_input_is_refused():
     with pytest.raises(FilterRefused):
         f.clean_window(["a" * MAX_TEXT_CHARS, "b"])
     assert f.clean("a" * MAX_TEXT_CHARS) == "a" * MAX_TEXT_CHARS
+
+
+def test_detect_names_the_families():
+    assert detect("here: " + ANT) == ["anthropic"]
+    assert "github" in detect("export GITHUB_TOKEN=" + GHP)
+    assert detect("nothing here") == []
+    assert detect("[REDACTED] and sk-ant...wxyz") == []
+
+
+def test_detect_reports_known_values_and_split_keys():
+    assert "known_value" in detect("x " + ANT[:8] + "+" + ANT[8:] + " y", exact=(ANT,))
+    half = len(ANT) // 2
+    assert set(detect("see " + ANT[:half] + "' + '" + ANT[half:])) & {
+        "split",
+        "anthropic",
+    }
+
+
+def test_detect_agrees_with_redact_on_every_corpus_text():
+    texts = [t for _, t, _ in SINGLE] + [t for _, t, _ in SPLIT] + BENIGN
+    texts += [t for _, t, _, _ in ACCEPTED_FALSE_NEGATIVES]
+    for t in texts:
+        assert bool(detect(t)) == (redact(t) != t), t[:40]
+    v = "ab1+cd2+e"
+    assert bool(detect("x " + v, (v,))) == (redact("x " + v, (v,)) != "x " + v)
+
+
+def test_detect_returns_names_only():
+    assert ANT not in "".join(detect("here: " + ANT))
