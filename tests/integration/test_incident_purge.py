@@ -67,10 +67,8 @@ def test_find_matches_sorts_every_hit_by_field(driver, seeded):
     assert find_matches(driver, meta, VALUE.upper()).note_ids == found.note_ids
 
 
-def test_purge_in_place_leaves_no_copy_and_keeps_everything_else(
-    driver, db, seeded, repo
-):
-    ids, meta = seeded
+def test_purge_in_place_leaves_no_copy_and_keeps_everything_else(driver, db, seeded):
+    _, meta = seeded
     found = find_matches(driver, meta, VALUE)
     before = counts(db)
     embeddings = db.read(queries.count_owned("embedding"))[0]["total"]
@@ -85,7 +83,9 @@ def test_purge_in_place_leaves_no_copy_and_keeps_everything_else(
     after = note_contents(db)
     gone = {"n_head", "n_long", "n_mid", "n_ref"}
     assert set(after) == set(contents) - gone
-    assert all(after[i] == contents[i] for i in after)  # every clean note keeps its text
+    assert all(
+        after[i] == contents[i] for i in after
+    )  # every clean note keeps its text
 
     now = counts(db)
     delta = {k: before[k] - now[k] for k in before if before[k] != now[k]}
@@ -103,9 +103,7 @@ def test_purge_in_place_leaves_no_copy_and_keeps_everything_else(
     assert field_values(db, "review", "decided_by") == {"n_rev": PURGED_ACTOR}
     retracted_by = field_values(db, "retraction", "retracted_by")
     assert retracted_by == {"n_ret": PURGED_ACTOR}
-    assert field_values(db, "retraction", "retraction_reason") == {
-        "n_ret": PURGED_TEXT
-    }
+    assert field_values(db, "retraction", "retraction_reason") == {"n_ret": PURGED_TEXT}
 
     transcripts = {
         r["i"]: r["t"]
