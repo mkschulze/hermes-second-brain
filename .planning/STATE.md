@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0
 status: completed
 stopped_at: Milestone v1.0 complete and archived
-last_updated: "2026-12-16T23:46:02.993Z"
+last_updated: "2026-12-16T23:50:31.213Z"
 last_activity: 2026-12-16
 last_activity_desc: "Quick task 261216-x2h: released v0.1.1"
-state_head: 3986ae70ac8637aa91958006def2e358835b0e17
+state_head: a77a75f1734c2b2f927bd2d8406e4f190e781fb3
 progress:
   total_phases: 6
   completed_phases: 6
@@ -104,6 +104,7 @@ None yet.
 | 3 | Public README: banner, badges, informal rewrite | 2026-12-17 | cf51530 | — |
 | 4 | License under Apache-2.0 | 2026-12-17 | f9de8a2 | — |
 | 5 | Release v0.1.2 (Apache-2.0) and point README at it | 2026-12-17 | 3986ae7 | — |
+| 6 | README: using the brain day to day | 2026-12-17 | a77a75f | — |
 
 ## Deferred Items
 
