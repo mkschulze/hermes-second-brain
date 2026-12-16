@@ -32,11 +32,20 @@ die() { echo "rehearsal: FAIL: $*" >&2; exit 1; }
 #    uv keeps its real cache and interpreters (explicit, so PM stays fast and `uv venv --python 3.14` works).
 export UV_CACHE_DIR="$(uv cache dir)" UV_PYTHON_INSTALL_DIR="$(uv python dir)"
 SCRATCH=$(mktemp -d)
-cleanup() {
-  # a lingering Hermes child can recreate files under the scratch dir while rm runs (H-8): stop it first
+# stop_scratch_procs: stop every process still using the scratch home. Hermes leaves its background
+# default-plugins runner (and the package-manager worker under it) alive after a command; that worker keeps
+# the package manager's install lock, so a later `plugins install` waits on it forever, and it can recreate
+# files while rm runs (H-8). The runner's command line does not name the scratch dir, its environment does.
+stop_scratch_procs() {
+  local pid i
   pkill -f "$SCRATCH" 2>/dev/null || true
-  local i
+  for pid in $(pgrep -f hermes_cli.default_plugins 2>/dev/null || true); do
+    if ps eww -p "$pid" 2>/dev/null | grep -qF "HERMES_HOME=$SCRATCH/hermes-home"; then kill "$pid" 2>/dev/null || true; fi
+  done
   for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$SCRATCH" >/dev/null 2>&1 || break; sleep 0.5; done
+}
+cleanup() {
+  stop_scratch_procs
   chmod -R u+w "$SCRATCH" 2>/dev/null || true
   rm -rf "$SCRATCH" || { sleep 1; rm -rf "$SCRATCH"; }
 }
@@ -139,6 +148,7 @@ print(cfg_get(load_config(), "memory", "provider"))
   pin_check "$SHA"
   say "pinned update refused"
 
+  stop_scratch_procs   # a lingering worker would hold the package manager's install lock
   # 7c. move the pin the documented way: install --force --ref <new SHA> from a scratch clone with one more commit
   git clone -q "$REPO_ROOT" "$SCRATCH/repo2"
   git -C "$SCRATCH/repo2" -c user.name=rehearsal -c user.email=rehearsal@invalid commit -q --allow-empty -m "rehearsal: second revision"
