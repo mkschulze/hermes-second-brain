@@ -236,4 +236,4 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Recall Engine & Dev Baseline | 13/13 | Complete    | 2026-12-15 |
 | 4. Hermes Plugin Read Path | 8/8 | Complete    | 2026-12-15 |
 | 5. Extraction & Review | 10/10 | Complete    | 2026-12-15 |
-| 6. Hardening & Release Gates | 0/9 | Not started | - |
+| 6. Hardening & Release Gates | 0/11 | Not started | - |

@@ -351,12 +351,16 @@ addopts = "-m 'not integration and not rehearsal and not model and not hermes an
 | A8 | Embedding cache size 700 MB / 1 GB RAM at 50k | Volume | Disk/RAM surprise |
 | A9 | Repo licence statement in README | Release | Misread terms |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Supersession after a purge.** Deleting a note that superseded an older note resurrects the older note. Recommendation: the preview prints the count of notes that become current again, and the purge records nothing extra (never invent knowledge); the user can retract them with `brain notes retract` afterwards. Planner/user to confirm.
+   - **RESOLVED (O-1):** the purge preview prints the count of un-superseded notes (notes that become current again); the purge records nothing extra and the user can retract them afterwards with `brain notes retract`. Planned in 06-03 (database side) and 06-10 (preview).
 2. **Heldout re-run policy.** Refuse a second confirmed run unless an extra flag, or only log it? Recommend refuse-by-default (`--again`).
+   - **RESOLVED (O-2):** the heldout gate refuses a second confirmed run unless `--again` is passed. Planned in 06-06 (`eval/heldout_gate.py`).
 3. **Spool rewrite or delete?** Recommend rewrite with placeholder for `jobs/` (keeps unextracted turns) and delete for `failed/` and `.tmp`; the planner may simplify to delete-all-matching.
+   - **RESOLVED (O-3):** matching spool files in `jobs/` are rewritten with the placeholder; matching `failed/` and `.tmp` files are deleted. Planned in 06-04.
 4. **Volume floor.** If 50k at the production floor is slow on real vectors, which knob (floor, `vector_limit`) is allowed to change? Out of this phase's "no new recall features" unless the user agrees.
+   - **RESOLVED (O-4):** a 50k miss (total recall p95 above the 1.5 s prefetch deadline) stops at a user checkpoint; floor and `vector_limit` never change silently, and any change goes through the user's choice at that checkpoint. Planned in 06-06 Task 3.
 
 ## Environment Availability
 
