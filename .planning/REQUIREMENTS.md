@@ -76,7 +76,7 @@
 - [x] **EVAL-03**: The heldout set runs only via a command needing explicit confirmation and logs each run; before it, dev result vs threshold, weakest categories and predicted pass/fail are reported and the user confirms
 - [x] **EVAL-04**: Fault drills pass: TypeDB killed mid-session, embedder hung, extractor raising — turn latency unchanged
 - [ ] **EVAL-05**: User runs Hermes with `typedb_brain` in real sessions and it correctly recalls facts from earlier sessions (daily-driver period)
-- [ ] **EVAL-06**: A tagged release is installable via `hermes plugins install … --ref <sha>`, with a README stating the data flow (hosted extraction) and the embedding model license
+- [x] **EVAL-06**: A tagged release is installable via `hermes plugins install … --ref <sha>`, with a README stating the data flow (hosted extraction) and the embedding model license
 - [x] **EVAL-07**: Volume tests at 1k, 10k and 50k notes report recall latency and hit rate; prefetch stays within its deadline at 50k
 - [x] **EVAL-08**: User can run `brain audit-secrets` to scan a project database for secret patterns that slipped past the filter
 - [x] **EVAL-09**: `last_used_at` updates are batched off the hot path; a recall burst produces at most one write per note per interval
@@ -161,7 +161,7 @@
 | EVAL-03 | Phase 6 | Complete |
 | EVAL-04 | Phase 6 | Complete |
 | EVAL-05 | Phase 6 | Pending |
-| EVAL-06 | Phase 6 | Pending |
+| EVAL-06 | Phase 6 | Complete |
 | EVAL-07 | Phase 6 | Complete |
 | EVAL-08 | Phase 6 | Complete |
 | EVAL-09 | Phase 6 | Complete |
