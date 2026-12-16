@@ -74,6 +74,17 @@ print("loaded " + type(p).__name__)
   say "$label load check OK"
 }
 
+# pin_check SHA: the install sidecar Hermes keeps records this plugin as pinned at SHA. `plugins check-updates`
+# cannot show it: a #subdir install has no .git, so Hermes lists it as "provenance drift", not "pinned @".
+pin_check() {
+  "$REF/.venv/bin/python" -I -c '
+import json, sys
+row = json.load(open(sys.argv[1])).get("typedb_brain") or {}
+sys.exit(0 if row.get("pinned") is True and row.get("revision") == sys.argv[2] else "sidecar row: " + repr(row))
+' "$HERMES_HOME/plugins/.install-metadata.json" "$1" || die "install sidecar does not record typedb_brain pinned at $1"
+  say "install sidecar: pinned at ${1:0:12}"
+}
+
 run_rehearsal() {
   local out rc=0
   # 2. --ref installs committed code only
@@ -123,9 +134,9 @@ print(cfg_get(load_config(), "memory", "provider"))
   out=$("$hermes" plugins update typedb_brain 2>&1 </dev/null) || rc=$?
   echo "$out"
   [ "$rc" -ne 0 ] || die "hermes plugins update succeeded on a pinned install (expected a refusal)"
-  grep -q 'pinned to' <<<"$out" || die "plugins update did not refuse with the pinned message"
-  out=$("$hermes" plugins check-updates 2>&1 </dev/null) || die "hermes plugins check-updates failed: $out"
-  grep -q "pinned @ ${SHA:0:12}" <<<"$out" || { echo "$out"; die "check-updates does not show pinned @ ${SHA:0:12}"; }
+  # Hermes wraps its message at the terminal width: compare with whitespace collapsed
+  tr -s '[:space:]' ' ' <<<"$out" | grep -q 'pinned to' || die "plugins update did not refuse with the pinned message"
+  pin_check "$SHA"
   say "pinned update refused"
 
   # 7c. move the pin the documented way: install --force --ref <new SHA> from a scratch clone with one more commit
@@ -139,8 +150,7 @@ print(cfg_get(load_config(), "memory", "provider"))
   echo "$out"
   [ "$rc" -eq 0 ] || die "hermes plugins install --force --ref exited $rc"
   if grep -q 'Could not prepare' <<<"$out"; then die "dependency failure: Could not prepare"; fi
-  out=$("$hermes" plugins check-updates 2>&1 </dev/null) || die "hermes plugins check-updates failed: $out"
-  grep -q "pinned @ ${sha2:0:12}" <<<"$out" || { echo "$out"; die "check-updates does not show pinned @ ${sha2:0:12}"; }
+  pin_check "$sha2"
   say "pin moved to $sha2 with --force --ref"
   load_check "$py" "$REF" "v1.0.2 after the pin moved"
 
