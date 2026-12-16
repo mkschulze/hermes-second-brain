@@ -71,10 +71,10 @@ recorded: 2026-12-16T13:28:33.029Z
 | IN-06 | info | open | - |
 | IN-07 | info | open | - |
 | IN-08 | info | open | - |
-| WR-01 | warning | open | - (not in the current review) |
-| WR-02 | warning | open | - (not in the current review) |
-| WR-03 | warning | open | - (not in the current review) |
-| WR-04 | warning | open | - (not in the current review) |
+| WR-01 | warning | fixed (ed288cd, c245a71) | - (not in the current review) |
+| WR-02 | warning | fixed (f44aa28) | - (not in the current review) |
+| WR-03 | warning | fixed (2acc83e, 33c3396) | - (not in the current review) |
+| WR-04 | warning | fixed (56f6b4b) | - (not in the current review) |
 | WR-05 | warning | fixed | 06-REVIEW-FIX.md (not in the current review) |
 | WR-06 | warning | fixed | 06-REVIEW-FIX.md (not in the current review) |
 

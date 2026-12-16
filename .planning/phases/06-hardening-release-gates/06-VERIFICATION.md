@@ -1,6 +1,6 @@
 ---
 phase: 06-hardening-release-gates
-verified: 2026-12-16T12:00:00Z
+verified: 2026-12-16T15:00:00Z
 status: human_needed
 score: 4/5 must-haves verified
 covered_files:
@@ -32,18 +32,30 @@ covered_files:
   - "eval/results/heldout-20261216T095828Z.json"
   - "eval/results/volume-50k.json"
   - "src/typedb_brain/adapters/typedb/incident.py"
+  - "src/typedb_brain/cli/__init__.py"
   - "src/typedb_brain/cli/purge.py"
+  - "src/typedb_brain/extraction/spool.py"
   - "src/typedb_brain/hermes_plugin.py"
-covered_digest: "v4:sha256:5576fcd97f30606a8f2bf9efa7ab4e5c9c59a93850937a8b912dbcc722d5b3ff"
+  - "tests/hermes_contract/test_reinitialize.py"
+  - "tests/unit/test_cli_purge.py"
+  - "tests/unit/test_eval_heldout_gate.py"
+  - "tests/unit/test_spool.py"
+covered_digest: "v4:sha256:2bbc1c3c0818cbe083a73c8859cef0876cb5074b33ee68392d0e4965ce1e165d"
 behavior_unverified: 0
 overrides_applied: 0
+re_verification:
+  previous_status: human_needed
+  previous_score: 4/5
+  gaps_closed: []
+  gaps_remaining: []
+  regressions: []
 human_verification:
   - test: "EVAL-05 daily-driver period: install the tagged release (README command, --ref = cc584a9e6b5707c3df9a18478e61862729edbb54), run brain export then brain migrate on each existing project, set memory.project and TYPEDB_BRAIN_*, and use Hermes for real work over several days"
     expected: "In later sessions, facts, decisions and preferences from earlier sessions are recalled correctly, current (not superseded), never from another project, and turns are as fast as without memory"
     why_human: "Real-session usefulness over days cannot be checked from the codebase; ROADMAP criterion 4 is marked Human-verified and workflow.human_verify_mode is end-of-phase. 06-09 Task 3 is this check."
-  - test: "Decide whether to fix WR-02 (purge --export-root/--spool-root replace the defaults) before relying on the v0.1.0 tag for incident response"
-    expected: "Either a v0.1.1 tag makes the flags additive (or the runbook is corrected to say they replace the defaults), or the user accepts the residual for v0.1.0"
-    why_human: "Product/risk decision. Not a failure of the stated criterion on the default path, but the runbook wording sends a user into the gap."
+  - test: "Decide when to cut a v0.1.1 tag that carries the review fixes now on main (WR-01 to WR-06), and confirm the strict latch rule is acceptable: a second initialize() on the same provider instance that resolves no or a different memory.project turns memory off until Hermes restarts"
+    expected: "Either the daily-driver period runs on v0.1.1, or the user accepts that v0.1.0 lacks the fixes. A transient config or secret read failure on a re-initialize is accepted as a reason for memory off, or the rule is relaxed"
+    why_human: "Release and risk decision. The fixes are on main only; the v0.1.0 tag (cc584a9) is unchanged and must not be moved. The latch is a threading and state-machine change that tests prove only at the logic level (06-REVIEW-FIX.md 'Needs human verification')."
 ---
 
 # Phase 6: Hardening & Release Gates Verification Report
@@ -51,9 +63,22 @@ human_verification:
 **Phase Goal:** The brain is shown to be robust and accurate at recall, is used daily, and ships as a tagged release that can be pinned.
 **Verified:** 2026-12-16
 **Status:** human_needed
-**Re-verification:** No, initial verification
+**Re-verification:** Yes. After the code-review fixes (WR-01 to WR-06) landed on main after the v0.1.0 tag.
 
-All automated checks hold. The one open item is EVAL-05, the daily-driver period. It needs the user, so the phase stays `human_needed`.
+No automated gap. The only open item is EVAL-05, the daily-driver period, which needs the user. The WR-02 human item from the previous report is resolved by the fix and is dropped.
+
+## What changed since the previous verification
+
+`git diff --stat cc584a9 HEAD -- src eval tests scripts docs README.md` shows 10 files (317 insertions, 16 deletions). The `v0.1.0` tag is still an annotated tag whose commit is `cc584a9e6b5707c3df9a18478e61862729edbb54`. The README is unchanged. Main now carries v0.1.1 candidate fixes beyond the tag.
+
+| Fix | What I read in the code | Status |
+|-----|-------------------------|--------|
+| WR-01 spool separators | `extraction/spool.py` new `_jsonl_lines` splits on `"\n"` only. `Spool.load` and `scrub_job` use it. No `splitlines` call remains in the file. Regression test in `tests/unit/test_spool.py`. | Fixed |
+| WR-02 purge roots | `cli/purge.py` `_warn_unscanned_defaults` is called after the roots are resolved and warns on stderr when an existing default spool or export directory is not scanned. `cli/__init__.py` help text and `docs/runbooks/purge.md` step 2 now say the flags replace the defaults. Test in `tests/unit/test_cli_purge.py`. | Fixed (documented replace semantics plus warning) |
+| WR-03, WR-05, WR-06 latch | `hermes_plugin.py` `_latch()` and `_latched`. `initialize()` returns at once when latched. A changed or lost slug latches. `_get_backend`, the writer loop, `_enqueue_pending`, `_extract_one`, `_post_notice`, `_hooks_ready` and the `sync_turn` gate all honour it. Four new `-m hermes` tests in `tests/hermes_contract/test_reinitialize.py`. | Fixed (logic level; see human item 2) |
+| WR-04 heldout dirty flag | `eval/heldout_gate.py` `_dirty()` records `git status --porcelain -- src eval` in the `started` record and the result. | Fixed (the spent run is unaffected: its tree was clean and HEAD matched) |
+
+`06-REVIEW.md` (final iteration) lists 0 critical, 0 warning, 7 info. `06-REVIEW-DISPOSITION.md` still shows WR-01 to WR-04 as `open`, which is stale bookkeeping: the commits `ed288cd`, `f44aa28`, `2acc83e`, `56f6b4b` fixed them. This is a documentation inconsistency, not a code gap.
 
 ## Goal Achievement
 
@@ -61,70 +86,72 @@ All automated checks hold. The one open item is EVAL-05, the daily-driver period
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | Fault drills pass (TypeDB killed, embedder hang, extractor raise leave turn latency unchanged); 1k/10k/50k volume keeps prefetch in deadline; `last_used_at` writes batched; `brain audit-secrets` finds seeded secrets | VERIFIED | Drills: I re-ran `tests/hermes_contract/test_drills.py` and `test_last_used.py` with `-m hermes`: 11 passed. The orchestrator's serial run of record: contract drills 5 passed, e2e resilience 3 passed, no leftover scratch .env. Volume results are in `eval/results/volume-{1k,10k,50k}.json`: total p95 24.9 / 57.7 / 230.8 ms. The 50k `eval07` block says `limit_ms 1500, met true, margin_to_1400_ms 1169`, which is far inside the deadline. Hit@5 is 0.8265 / 0.8163 / 0.8163. Batching: `hermes_plugin.py` `_record_used` only fills an in-memory map under `_used_lock`, with no backend call. `_flush_used` runs on the writer thread, once per `flush_s` (600 s), and calls `backend.touch_last_used_many` (`repository.py:419`, chunks of 200). A failed flush merges the entries back. Nothing in the recall path calls `touch_last_used`. `audit-secrets` is wired in `cli/__init__.py:90`. Its seeded-secret tests are in `tests/integration/test_audit_secrets.py`, and the orchestrator's integration run passed (266). I did not re-run the 50k `slow` test, as instructed. |
-| 2 | `brain purge` removes the item from the database, `brain export` directories and the spool; runbook lists the other copies; it is the only delete path; rehearsed on a test database | VERIFIED (default paths; see WR-02 warning) | `cli/purge.py`, `adapters/typedb/incident.py` and `lifecycle.drop_project_db` exist. `cli/__init__.py:95` wires `purge`. `docs/runbooks/purge.md` has the ordered steps, and the README calls purge "the only command that deletes knowledge". `tests/integration/test_purge_rehearsal.py` (8-character-window residue checks on database dir, exports, spool and server log) passed in the orchestrator's integration run. 06-SECURITY.md: 45/45 threats closed. Caveat: WR-02, below. |
-| 3 | Heldout is a single-use gate: refuses without confirmation, logs each run, pre-run report plus user confirmation, then result meets target with 0 cross-project leaks | VERIFIED, with an honest caveat | `eval/heldout_gate.py` has the report-without-flag, `--confirm-heldout`, `--again` and `runs.jsonl` logic. `runs.jsonl` holds exactly one `started` and one `finished` record, and `again: false`. The confirmation file reads `confirm-heldout 2026-12-16T09:57:44Z 8a8c8c2...`, which matches the HEAD recorded in the run. The result `heldout-20261216T095828Z.json` has verdict **pass**, hit@5 **0.80** (k=56, n=70, interval 0.6918 to 0.8770) against target 0.7163, stale_leak 0.0 and cross_project_leaks 0. The recall config is identical to the dev-release config (`config` equal). No `src`/`eval/target.toml` diff between 8a8c8c2 and cc584a9. **Caveat:** the point estimate passes, but the interval's lower bound (0.6918) is below the 0.7163 target. The gate's rule is point estimate >= target, so the verdict is valid. The data does not prove the true hit rate is above target. Heldout paraphrase is the weakest category (hit@5 0.50, n=10). The heldout is now spent. |
-| 4 | Human-verified: daily-driver period, recalls facts from earlier sessions | HUMAN NEEDED | The user has not yet confirmed (EVAL-05 is `[ ]` / Pending in REQUIREMENTS.md, and 06-09 SUMMARY says so). See human_verification. |
-| 5 | Tagged release installs via `hermes plugins install ... --ref <40-char sha>`; README states the data flow and embedding model license | VERIFIED | `git cat-file -t v0.1.0` gives `tag` (annotated). `v0.1.0^{commit}` is cc584a9e6b5707c3df9a18478e61862729edbb54. HEAD differs from it by docs and planning files only (`git diff --stat cc584a9 HEAD -- src eval tests scripts` is empty). There is no git remote. README lines 13-28 give the `file://...#src/typedb_brain --ref $(rev-parse 'v0.1.0^{commit}')` install. Line 71 states the data flow: filtered windows go to Hermes' host/auxiliary LLM (Anthropic claude-sonnet-5-5 by default) and the plugin holds no key. Line 78 names the Gemma Terms of Use. The install rehearsal passed at that SHA per 06-09 SUMMARY (not re-run). |
+| 1 | Fault drills pass (TypeDB killed, embedder hang, extractor raise leave turn latency unchanged); 1k/10k/50k volume keeps prefetch in deadline; `last_used_at` writes batched; `brain audit-secrets` finds seeded secrets | VERIFIED | Unchanged from the previous report for the tag. This run: `uv run pytest -m hermes tests/hermes_contract` gave 331 passed, which includes `test_drills.py` and `test_last_used.py`. Volume results in `eval/results/volume-{1k,10k,50k}.json`: total p95 24.9 / 57.7 / 230.8 ms against a 1,500 ms limit, 50k `met: true`. Batching: `_record_used` only fills an in-memory map; `_flush_used` runs on the writer thread and calls `touch_last_used_many`. `audit-secrets` is wired in `cli/__init__.py`. The latch changes to the writer loop do not touch the recall path. I did not re-run the `slow` volume test or the integration tier (orchestrator and fixer: 266 passed, 1 xfailed). |
+| 2 | `brain purge` removes the item from the database, `brain export` directories and the spool; runbook lists the other copies; it is the only delete path; rehearsed on a test database | VERIFIED | `cli/purge.py`, `adapters/typedb/incident.py`, `lifecycle.drop_project_db` present; `purge` wired in `cli/__init__.py`. The default-path rehearsal (`tests/integration/test_purge_rehearsal.py`) is cited from the earlier integration run. The non-default-flag defect (WR-02) is now closed: the flags are documented as replacing the defaults and a skipped existing default root produces a stderr warning before the preview. A user who passes only a custom root is told, not silently left with plaintext. The warning does not change the exit code, which is acceptable because the user still confirms by typing the slug after reading the roots list. |
+| 3 | Heldout is a single-use gate: refuses without confirmation, logs each run, pre-run report plus user confirmation, then result meets target with 0 cross-project leaks | VERIFIED, with an honest caveat | `eval/heldout_gate.py` logic unchanged apart from the added `dirty` field. Result `eval/results/heldout-20261216T095828Z.json` (verdict pass, hit@5 0.80, k=56, n=70, interval 0.6918 to 0.8770, target 0.7163, stale_leak 0.0, cross_project_leaks 0) and the confirmation file are unchanged. **Caveat:** the interval's lower bound is below the target; the gate rule is point estimate >= target, so the verdict is valid. Paraphrase is the weakest heldout category (0.50, n=10). The heldout is spent. I did not run it and did not read the heldout data. |
+| 4 | Human-verified: daily-driver period, recalls facts from earlier sessions | HUMAN NEEDED | EVAL-05 is `[ ]` / Pending in REQUIREMENTS.md. See human_verification item 1. |
+| 5 | Tagged release installs via `hermes plugins install ... --ref <40-char sha>`; README states the data flow and embedding model license | VERIFIED | `git cat-file -t v0.1.0` gives `tag`; `v0.1.0^{commit}` is `cc584a9e6b5707c3df9a18478e61862729edbb54`. The README is identical to the tagged version and gives the `file://...#src/typedb_brain --ref` install, the data flow (host LLM, plugin holds no key) and the Gemma Terms of Use. The install rehearsal at that SHA is cited from 06-09 SUMMARY, not re-run. |
 
 **Score:** 4/5 truths verified, 0 failed, 1 awaiting human (criterion 4 / EVAL-05).
 
 ### Requirements Coverage
 
-Every ID in the phase and in the PLAN frontmatter appears in REQUIREMENTS.md. No orphans: all eight IDs are claimed by at least one plan.
+All eight IDs (EVAL-03 to EVAL-09, STOR-08) appear in the PLAN frontmatter and in REQUIREMENTS.md. No orphans.
 
 | Requirement | Source Plan(s) | Status | Evidence |
 |-------------|----------------|--------|----------|
-| EVAL-03 | 06-06, 06-08 | SATISFIED | Gate, confirmation file, single logged run, verdict pass (criterion 3) |
-| EVAL-04 | 06-01, 06-05 | SATISFIED | Drills pass (re-run 11 passed; orchestrator serial run of record) |
+| EVAL-03 | 06-06, 06-08 | SATISFIED | Gate, confirmation file, one logged run, verdict pass |
+| EVAL-04 | 06-01, 06-05 | SATISFIED | Drills pass (331 contract tests green) |
 | EVAL-05 | 06-09 | NEEDS HUMAN | REQUIREMENTS.md Pending; correctly not marked complete |
 | EVAL-06 | 06-07, 06-09 | SATISFIED | Annotated tag at the rehearsed SHA, README, rehearsal |
-| EVAL-07 | 06-06 | SATISFIED | 50k p95 230.8 ms against the 1,500 ms limit, `met: true` |
-| EVAL-08 | 06-02 | SATISFIED | `brain audit-secrets` wired, tested |
+| EVAL-07 | 06-06 | SATISFIED | 50k p95 230.8 ms against 1,500 ms, `met: true` |
+| EVAL-08 | 06-02 | SATISFIED | `brain audit-secrets` wired and tested |
 | EVAL-09 | 06-01 | SATISFIED | Batched flush on the writer thread, tested |
-| STOR-08 | 06-03, 06-04, 06-10, 06-11 | SATISFIED (see WR-02) | purge core, file side, command, runbook, rehearsal |
+| STOR-08 | 06-03, 06-04, 06-10, 06-11 | SATISFIED | purge core, file side, command, runbook, rehearsal; WR-02 closed on main |
 
 ### Behavioral Spot-Checks
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Unit tier | `uv run pytest tests/unit -q` | 1084 passed | PASS |
+| Unit tier | `uv run pytest tests/unit -q` | 1089 passed, 3 deselected | PASS |
+| Hermes contract tier incl. drills, last_used, reinitialize latch | `uv run pytest -m hermes -q tests/hermes_contract` | 331 passed | PASS |
 | Lint | `uv run ruff check .` | All checks passed | PASS |
-| Drills and last_used batching | `uv run pytest tests/hermes_contract/test_drills.py tests/hermes_contract/test_last_used.py -m hermes` | 11 passed | PASS |
-| Contract / integration / e2e full tiers | not re-run by me | orchestrator: contract 326, integration 266 passed 1 xfailed, e2e resilience 3 passed | Cited, not independently run |
-| Slow volume test and heldout | not run (instructed) | result files inspected only | n/a |
+| Integration tier (`integration and not slow`) | not re-run by me (needs the profile env, which I may not read) | fixer and orchestrator: 266 passed, 1 xfailed | Cited, not independently run |
+| Slow volume tests and heldout | not run (instructed) | result files inspected only | n/a |
 
 ### Probe Execution
 
-SKIPPED. No `probe-*.sh` is declared by the plans. `scripts/hermes-install-rehearsal` is the closest equivalent. I did not re-run it because it clones and installs. The orchestrator cites the 06-09 run at the tagged SHA.
+SKIPPED. No `probe-*.sh` is declared by the plans. `scripts/hermes-install-rehearsal` clones and installs, so I did not re-run it. Its result at the tagged SHA is cited from 06-09 SUMMARY.
 
 ### Anti-Patterns
 
-I did not scan for stub markers across the whole phase. The unit, contract and lint results above are the evidence for code quality. There are no unreferenced TBD/FIXME/XXX blockers I know of. `06-REVIEW.md` found 0 critical, 4 warning and 4 info, all `open` in 06-REVIEW-DISPOSITION.md.
+I read the diff since the tag in full. I found no stub, no unreferenced TBD/FIXME/XXX and no empty implementation in the changed lines. The final review reports 7 info findings and none is a blocker.
 
 | Finding | Severity | Impact on goal |
 |---------|----------|----------------|
-| WR-02: `--export-root` / `--spool-root` replace the default roots, but runbook step 2 says to "add" them. A user who passes only a custom root skips the default spool/export. Purge then prints success and exits 0 with plaintext left on disk. | Warning | Hurts STOR-08's promise ("removes it from export directories and spool"). Default usage with no flags is correct and was rehearsed. A secret-incident command that exits 0 with a copy left behind is worth fixing before it is relied on. |
-| WR-03: a second `initialize()` can keep a cached backend bound to a previous project's database (latent; the review says Hermes creates a new instance per load) | Warning | Touches the core isolation value if Hermes ever re-initialises an instance. Not shown to occur. |
-| WR-01: spool jobs containing U+2028/2029/0085 are never loaded (extraction window silently lost) | Warning | Robustness, not a phase criterion. |
-| WR-04: heldout gate does not record a dirty working tree | Warning | Provenance only. For this run, the tree was clean and HEAD matched. |
+| IN-07: a lost slug on re-initialize latches as hard as a changed slug, so one transient config or secret read failure ends memory for the session and discards the queue | Info (design choice, stricter than the old behaviour) | Only matters if Hermes re-initializes the same instance. Per the stack notes Hermes creates a new instance per load. See human item 2. |
+| IN-06: the latch discards queued work without counting it | Info | Observability only. |
+| IN-08: two benign check-then-act races in the latch | Info | Invariants slightly weaker than the commit message says; no cross-project write path found. |
 | IN-01 to IN-04 | Info | None on the goal. |
 
 ### Human Verification Required
 
 1. **EVAL-05 daily-driver period.**
-   - **Test:** Install the tagged release with the README command at SHA `cc584a9e6b5707c3df9a18478e61862729edbb54`. For each existing project, run `brain export` and then `brain migrate`. Set `memory.project` and the `TYPEDB_BRAIN_*` values. Use Hermes for real work over several days, then ask later sessions about earlier facts.
+   - **Test:** Install the tagged release with the README command at SHA `cc584a9e6b5707c3df9a18478e61862729edbb54` (or v0.1.1 if you cut it first). For each existing project, run `brain export` and then `brain migrate`. Set `memory.project` and the `TYPEDB_BRAIN_*` values. Use Hermes for real work over several days, then ask later sessions about earlier facts.
    - **Expected:** Earlier facts are recalled correctly and are current, nothing comes from another project, and turns stay fast. Wrong supersessions and junk notes go to a v0.1.1 list.
    - **Why human:** Daily-use quality cannot be observed in the codebase.
-2. **WR-02 decision.** Choose whether to fix it in a v0.1.1 tag or correct the runbook now. Also decide whether to patch WR-01 and WR-03 before or during the daily-driver period. Any fix goes in a new tag. v0.1.0 must not be moved.
+2. **v0.1.1 and the latch rule.** Decide when to tag the review fixes. Confirm the fail-closed latch is acceptable. Any fix goes in a new tag; v0.1.0 must not be moved.
+
+Resolved since the previous report: the WR-02 decision item. The fix and the runbook wording remove the reason for it.
 
 ### Gaps Summary
 
-No automated gap. Every must-have I could check in the codebase is present, wired and backed by a passing test or result file. The phase is not `passed` because EVAL-05 needs the user.
+No automated gap. Every must-have I could check in the codebase is present, wired and backed by a passing test or result file. All review warnings (WR-01 to WR-06) are fixed on main. The phase is not `passed` because EVAL-05 needs the user.
 
-Two things to report:
-- The heldout pass is a point-estimate pass. The 95% interval (0.69 to 0.88) includes values below the 0.7163 target. The paraphrase category (0.50, n=10) is the weak spot.
-- WR-02 is a real purge defect on the non-default-flag path, shipped in the tag. I rate it a warning because the stated criterion holds on the default path and the gap was rehearsed only there.
+Things to know:
+- The heldout pass is a point-estimate pass. The 95% interval (0.69 to 0.88) includes values below the 0.7163 target.
+- Main is ahead of the tag. Anyone pinning v0.1.0 gets the WR-01 to WR-06 defects. WR-02 is the one that affects incident response; the runbook on the tag still says "add".
+- `06-REVIEW-DISPOSITION.md` marks WR-01 to WR-04 `open` although they are fixed. Update it so the record matches the code.
 
 ---
 
