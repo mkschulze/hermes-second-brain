@@ -126,6 +126,32 @@ hermes memory status
 
 Then start a normal session. The first one downloads the embedding model in the background, about 1.2 GB into `~/.local/share/typedb_brain/models`, and shows a one-time notice. Recall starts once the download finishes. To keep the model somewhere else, set `TYPEDB_BRAIN_MODEL_DIR`. Cron and subagent sessions never download it.
 
+## Using it day to day
+
+Short version: you don't have to do anything special. Just work with Hermes like you normally would.
+
+**It learns in the background.** Every turn is saved (secret-filtered). The extraction model reads the recent conversation and turns it into small notes: project facts, workflows, your preferences and architecture rules. That happens about every 30 turns (or 40,000 characters), when Hermes compresses the context, and when a session ends.
+
+**It recalls by itself.** Before each model call it picks the notes that fit your message and hands them to Hermes as background. You don't need to ask.
+
+**Want something stored right now?** Just say it: *"remember that we only deploy from the release branch"*. Hermes stores it with its `memory_remember` tool.
+
+**Preferences and rules need your OK.** Facts and workflows go live right away. A preference or a rule (*"always answer in German"*, *"never touch the legacy API"*) only goes live at once if it comes from your own words. If it was inferred, it waits for you:
+
+- Ask Hermes *"what's waiting for review?"*. It lists the candidates with short ids.
+- Reply with the id and your decision: *"accept #1a2b3c4d"* or *"reject #1a2b3c4d"*. A reply that names no id, or says yes and no at once, doesn't count.
+- Or go through them in the terminal: `uv run brain review my_project`.
+
+**Looking something up on purpose:** *"check your memory for the VAT deadline"* makes Hermes search the brain with `memory_recall`.
+
+**Wrong or outdated note?** Correct it in chat, and the next extraction can replace the old note. You can also fix it by hand with `brain notes edit` or `brain notes retract` (see the [CLI table](#the-brain-cli)). Either way, the old version stays in the history.
+
+**Hermes' built-in memory** (`MEMORY.md`) is mirrored into the brain too, so anything Hermes saves there also becomes a note.
+
+**Extraction off?** If you turned it off (see [What leaves your machine](#what-leaves-your-machine)), the brain still saves your turns. But notes then only come from what you ask Hermes to remember and from `MEMORY.md`.
+
+**Another project:** run `uv run brain init other_project`, then `hermes config set memory.project other_project --force`, then restart Hermes. If the project changes mid-session, memory switches off until the restart, so nothing lands in the wrong brain.
+
 ## Updating
 
 A pinned install doesn't move on its own: `hermes plugins update typedb_brain` refuses it and tells you why. To update, install again with `--force` and the new release's commit SHA:
