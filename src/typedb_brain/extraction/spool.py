@@ -72,6 +72,11 @@ def _atomic_write(path: Path, data: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _jsonl_lines(path: Path) -> list[str]:
+    """Lines split on "\\n" only: str.splitlines also splits on U+0085/U+2028/U+2029, which json.dumps leaves raw."""
+    return Path(path).read_text("utf-8").rstrip("\n").split("\n")
+
+
 def read_header(path: Path) -> dict | None:
     """The first line of a spool file as a JSON object; None when it cannot be read or parsed."""
     try:
@@ -127,9 +132,7 @@ def scrub_job(path: Path, value: str, placeholder: str) -> None:
         )
 
     try:
-        head, *turns = (
-            json.loads(line) for line in Path(path).read_text("utf-8").splitlines()
-        )
+        head, *turns = (json.loads(line) for line in _jsonl_lines(path))
     except ValueError as e:  # empty file: unpack error
         raise ValueError("not a job file") from e
     if not isinstance(head, dict) or not all(isinstance(t, dict) for t in turns):
@@ -197,7 +200,7 @@ class Spool:
     def load(self, job_id: str) -> Job | None:
         path = self._root / "jobs" / f"{_check_id(job_id)}.jsonl"
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = _jsonl_lines(path)
         except FileNotFoundError:
             return None
         except UnicodeDecodeError:
