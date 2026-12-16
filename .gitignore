@@ -14,3 +14,8 @@ dist/
 
 # Pinned Hermes checkouts for the contract and E2E tiers (regenerable with scripts/hermes-ref-up)
 /.hermes-ref*/
+
+# Local state files (user decision)
+.planning/state.json
+.vscode/
+/HANDOFF.md
