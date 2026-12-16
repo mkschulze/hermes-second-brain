@@ -2,19 +2,19 @@
 gsd_state_version: "1.0"
 milestone: v1.0
 milestone_name: Second Brain v1
-current_phase: 6
 status: completed
-stopped_at: Phase 6 complete — all phases complete
-last_updated: "2026-12-16T22:24:33.822Z"
+stopped_at: Milestone v1.0 complete and archived
+last_updated: "2026-12-16T22:32:30.119Z"
 last_activity: 2026-12-16
-last_activity_desc: Phase 6 complete
-state_head: 58364dd6c5c2c0849feb5d7298da5231c46cf2b9
+last_activity_desc: Milestone v1.0 completed and archived
+state_head: 116ea5f54852bdf6a06194a6f17ffd372d80793d
 progress:
   total_phases: 6
   completed_phases: 6
   total_plans: 52
   completed_plans: 52
   percent: 100
+current_phase: 6
 ---
 
 # Project State
@@ -24,16 +24,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-16)
 
 **Core value:** Before every model call, Hermes gets the right prior knowledge for the current project. That knowledge is current and approved, never leaks from another project, and never contains a secret.
-**Current focus:** Milestone v1.0 audit and completion
+**Current focus:** Planning next milestone (v0.1.1 cut and v1.0 audit debt are the candidates)
 
 ## Current Position
 
-Phase: 6
-Plan: Not started
-Status: All phases complete
-Last activity: 2026-12-16 — Phase 6 complete
-
-Progress: [██████████] 100%
+Phase: Milestone v1.0 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-12-16 — Milestone v1.0 completed and archived
 
 ## Performance Metrics
 
@@ -103,10 +101,17 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 | Category | Item | Status | Deferred At | Milestone |
 |----------|------|--------|-------------|-----------|
-| *(none)* | | | | |
+| deferred_items | 03/deferred-items.md: test_safe_wire leak check trips on worktree directory names | acknowledged | 2026-12-16 | v1.0 |
+| deferred_items | 03/deferred-items.md: post-merge unit flake (wave 3), timing-sensitive test | acknowledged | 2026-12-16 | v1.0 |
+| deferred_items | 04/deferred-items.md: F-A recall stall on stopped TypeDB, F-B writer resume delay, rehearsal re-run (done in Phase 6) | acknowledged | 2026-12-16 | v1.0 |
+| deferred_items | 05/deferred-items.md: residuals R-A..R-I, WR-08, rehearsal cleanup race | acknowledged | 2026-12-16 | v1.0 |
 
 ## Session Continuity
 
 Last session: 2026-12-16
-Stopped at: Phase 6 verified (UAT 2/2 passed) — all phases complete, milestone audit next
+Stopped at: Milestone v1.0 complete and archived; next: /gsd-new-milestone
 Resume file: None
+
+## Operator Next Steps
+
+- Start the next milestone with /gsd-new-milestone

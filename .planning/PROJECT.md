@@ -20,32 +20,25 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 - ✓ Extraction & review: `on_pre_compress`/`on_session_end`/periodic windows spool a filtered window and an extract thread calls the host LLM (`PluginLlm`, auxiliary task `typedb_brain_extraction`, default claude-sonnet-5-5, versioned prompt/schema `extract_v1`); code-gated reconcile (exact hash, T_dup 0.97/T_rel 0.50, token guard, supersede gates, cap 3) with migration 0003 batch markers so a second pass adds nothing; SAFE-04 steering gate (word-bounded backed user quote, polarity) caps tool/assistant evidence to facts; steering notes are candidates until accepted in chat (reply naming `#short`) or `brain review`; `memory_recall/link/remember` with intent guards; MEMORY.md mirror (remove = soft retraction); `brain notes list/show/edit/retract`, `brain status` — Phase 5
 - ✓ Hardening & release gates: heldout gate run once after user confirmation (hit@5 0.80 vs target 0.7163, 0 cross-project leaks; Wilson lower bound 0.692); fault drills keep turn latency; volume 1k/10k/50k (p95 231 ms at 50k); batched `last_used_at`; `brain audit-secrets`; `brain purge` (no-echo value, typed-slug confirm, export, drop and restore, spool/export cleanup, rehearsal finds no residue); `brain spool` list/retry; README data flow and Gemma terms; tag `v0.1.0` (cc584a9) installable by 40-char SHA; daily-driver period confirmed by the user — Phase 6
 
+- ✓ TypeDB 3.16 (RC, pinned) schema: `note` with four subtypes (`user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`), `concept`, `episode`, typed note links, `mention`, `derivation` — v1.0
+- ✓ Bitemporal attributes: `valid_from` (when true) and `recorded_at` (when learned); `last_used_at` for stale ranking — v1.0
+- ✓ Never delete knowledge: contradiction adds a `supersedes` link; old note stays, superseded notes are excluded from recall — v1.0
+- ✓ Vector attribute (`vector(N, "float32") @index(hnsw:cosine)`) on notes; N set from the configured embedding model at database init — v1.0
+- ✓ `external_ref` on notes to reference entities in external authoritative systems (e.g. the tax knowledge graph) by stable ID, without copying their content — v1.0
+- ✓ Schema changes go through versioned migrations, never wipes — v1.0
+- ✓ Strict one TypeDB database per project (`hermes_memory_<project>`), including user preferences — nothing crosses projects — v1.0
+- ✓ Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess) — v1.0
+- ✓ Degrades gracefully: TypeDB down → no recall, no crash, no blocked turn — v1.0
+- ✓ Embedding provider configurable; default is a local model (text stays on the machine); hosted API opt-in — v1.0
+- ✓ Secrets never reach TypeDB (or a hosted embedding API): filtered in `sync_turn` before any write, with a test — v1.0
+- ✓ All conversation strings bound via given_rows (verified on rc1; escaping only as a backstop; see docs/driver-facts.md), with a test for quotes and backslashes — v1.0
+
 ### Active
 
-**Storage & schema**
-- [ ] TypeDB 3.16 (RC, pinned) schema: `note` with four subtypes (`user_preference`, `project_fact`, `architectural_rule`, `learned_workflow`), `concept`, `episode`, typed note links, `mention`, `derivation`
-- [ ] Bitemporal attributes: `valid_from` (when true) and `recorded_at` (when learned); `last_used_at` for stale ranking
-- [ ] Never delete knowledge: contradiction adds a `supersedes` link; old note stays, superseded notes are excluded from recall
-- [ ] Vector attribute (`vector(N, "float32") @index(hnsw:cosine)`) on notes; N set from the configured embedding model at database init
-- [ ] `external_ref` on notes to reference entities in external authoritative systems (e.g. the tax knowledge graph) by stable ID, without copying their content
-- [ ] Schema changes go through versioned migrations, never wipes
-
-**Project isolation**
-- [ ] Strict one TypeDB database per project (`hermes_memory_<project>`), including user preferences — nothing crosses projects
-- [ ] Project chosen by explicit `memory.project` key in the Hermes profile config; if missing, `is_available()` returns false and Hermes runs without memory (fail closed, never guess)
-
-**Plugin (Hermes MemoryProvider)**
-- [ ] Degrades gracefully: TypeDB down → no recall, no crash, no blocked turn
-
-**Review step (hybrid by category)**
-
-**Embeddings & extraction**
-- [ ] Embedding provider configurable; default is a local model (text stays on the machine); hosted API opt-in
-
-**Safety**
-- [ ] Secrets never reach TypeDB (or a hosted embedding API): filtered in `sync_turn` before any write, with a test
-- [ ] All conversation strings bound via given_rows (verified on rc1; escaping only as a backstop; see docs/driver-facts.md), with a test for quotes and backslashes
-
+Next milestone not defined yet (start with `/gsd-new-milestone`). Candidates from the v1.0 audit (`.planning/milestones/v1.0-MILESTONE-AUDIT.md`):
+- [ ] Cut v0.1.1 from main (review fixes WR-01..WR-06, accepted fail-closed latch) after an install rehearsal at the new HEAD
+- [ ] Recall quality on paraphrase and multihop queries (heldout passed on the point estimate only)
+- [ ] Security residuals R-1 (mask_preview whitespace + casefold) and R-2 (repeat heldout after a failed run); open info findings
 
 ### Out of Scope
 
@@ -62,8 +55,10 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 
 ## Context
 
+**Current state (v1.0 shipped 2026-12-16):** release tag `v0.1.0` (cc584a9), installable by 40-char SHA from the local `file://` repo; main is ahead with review fixes for v0.1.1. ~10k lines of Python in `src/typedb_brain` (~34k incl. eval, tests, scripts). Stack: Python 3.14, TypeDB 3.16.0-rc1 + driver 3.16.0rc0, fastembed embeddinggemma-300m, Hermes v1.0.2. Heldout passed once (hit@5 0.80 vs 0.7163); daily-driver period confirmed by the user. Known debt: see the v1.0 audit.
+
 - Detailed concept and prior decisions in `HANDOFF.md` (2026-12-13).
-- Hermes plugin interface checked against Hermes docs via Context7, not yet against source (`agent/memory_provider.py`). Unchecked: whether Hermes loads memory plugins from outside its install (e.g. `~/.hermes/plugins/`); if not, Hermes upgrades need a reinstall of the plugin.
+- Hermes plugin interface verified against source at 750c82d (Phase 4); the plugin installs into `$HERMES_HOME/plugins/typedb_brain/` and loads on v1.0.3 without reinstall.
 - `memory.provider` is single-select in Hermes `config.yaml`.
 - TypeDB 3.16.0-rc0 (2026-12-02) introduced `vector(N, "float32")` with mandatory `@index(hnsw:cosine)` (usearch) and `cosine_similarity_search(attr, vec, threshold)` returning a similarity score; max length 65,535. 3.16.0-rc1 (2026-12-09) is the latest RC.
 - Reference repos reviewed (`moghalsaif/how-to-make-a-second-brain-with-hermes-and-obsidian`, `mistrysiddh/hermes-brain-template`): ideas taken — review step, four note categories, secret filter before write, dedup, stale ranking. Don't clone `hermes-brain-template` unchecked (tree lists archived session files).
@@ -88,21 +83,21 @@ Before every model call, Hermes gets the right prior knowledge for the current p
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| MemoryProvider plugin, not MCP | Lifecycle hooks give automatic recall/persist; MCP only gives optional tools | — Pending |
-| Use TypeDB 3.16 RC vectors in v1, hybrid recall | Native HNSW cosine search removes need for an embedding sidecar; graph expansion adds context | — Pending |
-| Embedding provider configurable, local default | Privacy by default; quality upgrade available | — Pending |
+| MemoryProvider plugin, not MCP | Lifecycle hooks give automatic recall/persist; MCP only gives optional tools | ✓ Good — v1.0 (lifecycle hooks drive recall and capture) |
+| Use TypeDB 3.16 RC vectors in v1, hybrid recall | Native HNSW cosine search removes need for an embedding sidecar; graph expansion adds context | ✓ Good — v1.0 (exact two-stage search; re-check on every RC bump) |
+| Embedding provider configurable, local default | Privacy by default; quality upgrade available | ✓ Good — v1.0 (local default; hosted refused until an adapter exists) |
 | Review step hybrid by category | `user_preference`/`architectural_rule` steer behaviour strongly → need approval; facts/workflows useful at once | ✓ Phase 5 (assistant-only workflows marked unverified) |
 | Review via chat tools and CLI | Same backend, two front ends | ✓ Phase 5 (`ReviewService`; chat needs a reply naming `#short`; CLI interactive loop) |
 | Extraction model configurable, Sonnet 5.5 default | Cheaper; review step and supersedes catch mistakes | ✓ Phase 5 via Hermes host LLM (auxiliary task, OAuth works, no plugin key, no new dependency) |
-| Strict DB per project, incl. preferences | No cross-project leakage | — Pending |
-| Explicit `memory.project` key, fail closed | Wrong-project routing would leak; cwd and profile names are unreliable | — Pending |
-| Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | — Pending |
-| Never delete knowledge; `supersedes` links | Keeps history, auditable | — Pending |
+| Strict DB per project, incl. preferences | No cross-project leakage | ✓ Good — v1.0 (0 cross-project leaks in dev canary and heldout) |
+| Explicit `memory.project` key, fail closed | Wrong-project routing would leak; cwd and profile names are unreliable | ✓ Good — v1.0 (plus fail-closed latch on re-initialize, v0.1.1) |
+| Tax KG stays a separate tool-queried system; brain links by `external_ref` | Different trust levels and write paths; single memory slot taken | ✓ Good — v1.0 |
+| Never delete knowledge; `supersedes` links | Keeps history, auditable | ✓ Good — v1.0 (purge is the single exception) |
 | Retract (redact, keep node) + `brain purge` only for secret/PII incidents | A leaked secret must be removable incl. WAL/exports; everything else stays never-delete | ✓ Phase 6 (8-char minimum; `brain spool` has no delete path; copies outside the brain listed in docs/runbooks/purge.md) |
 | Bound parameters (`given_rows`) for all conversation text and vectors | Verified live on rc1; escaping only as backstop | ✓ Proven Phase 1 (F1-F4). Threshold and limit cannot be bound (REP257/TQL03): threshold via `threshold_literal`, limit a fixed int literal |
-| Hermes v1.0.2 / `750c82d` installed locally | Matches TaxOn pin; unblocks integration tests | — Pending |
+| Hermes v1.0.2 / `750c82d` installed locally | Matches TaxOn pin; unblocks integration tests | ✓ Good — v1.0 |
 | TypeDB port 1760/1761 | 1750 taken by steuerrecht-typedb (found in research) | ✓ Running Phase 1, loopback-only; `Settings.from_env` rejects non-loopback addresses (TLS off) |
-| No Obsidian | TypeDB Studio covers browsing | — Pending |
+| No Obsidian | TypeDB Studio covers browsing | ✓ Good — v1.0 |
 | v1 done = recall quality bar (dev + heldout eval) + daily use + tagged release | "Operational" brain, measurable recall | ✓ Phase 6 (heldout passed once, daily use confirmed, `v0.1.0`) |
 | Relative imports only inside `src/typedb_brain` | Hermes loads the package under another module name (Phase 4 research) | ✓ Enforced by `tests/unit/test_relative_imports.py` — Phase 1 |
 | `not {}` exclusion stays in TypeQL for the five tested shapes | Correct at 64-300 links; #8061 canary strict-xfail | ✓ Phase 1; any new shape needs its own regression test, Python set logic is the fallback |
@@ -140,4 +135,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-16 after Phase 6*
+*Last updated: 2026-12-16 after v1.0 milestone*
