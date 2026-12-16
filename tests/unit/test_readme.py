@@ -9,8 +9,8 @@ REHEARSAL = (ROOT / "scripts" / "hermes-install-rehearsal").read_text()
 
 def test_readme_names_the_release_data_flow_licenses_and_commands():
     for needle in (
-        "file:///Users/cell/dev_local/hermes-second-brain#src/typedb_brain",
-        "v0.1.1^{commit}",
+        "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain",
+        "a284c8fcbd7737616e98aa44e1a93741f7cb0a21",  # commit of tag v0.1.1
         "--enable --yes-deps",
         "auxiliary.typedb_brain_extraction",
         "claude-sonnet-5-5",
