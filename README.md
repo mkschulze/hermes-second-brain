@@ -10,13 +10,34 @@ Long-term memory for [Hermes Agent](https://github.com/NousResearch/hermes-agent
 
 ## Install
 
+The release is tag `v0.1.0` (pyproject 0.1.0, built on the TypeDB 3.16 release candidate). The repository has no remote, so it installs from a `file://` URL of the local checkout:
+
 ```bash
-hermes plugins install "https://github.com/<owner>/<repo>#src/typedb_brain" --ref <40-char commit SHA> --enable --yes-deps
+hermes plugins install "file:///Users/cell/dev_local/hermes-second-brain#src/typedb_brain" --ref "$(git -C /Users/cell/dev_local/hermes-second-brain rev-parse 'v0.1.0^{commit}')" --enable --yes-deps
 ```
 
-`--ref` takes only a full 40-character commit SHA. Tags, branches and short SHAs are rejected. `<owner>/<repo>` is a placeholder until the repository has a remote.
+`--ref` takes only a full 40-character commit SHA. Tags, branches and short SHAs are rejected, which is why the tag is resolved with `^{commit}`.
 
 The install clones only `src/typedb_brain`, lets Hermes' package manager add the plugin's pinned dependencies (`typedb-driver`, `fastembed`) to its shared environment, and sets `memory.provider` to `typedb_brain`.
+
+### Moving a pin
+
+An install with `--ref` is pinned. `hermes plugins update typedb_brain` refuses it and says so. To move the pin, install again with `--force` and the new commit SHA:
+
+```bash
+hermes plugins install "file:///Users/cell/dev_local/hermes-second-brain#src/typedb_brain" --force --ref <new 40-char commit SHA> --enable --yes-deps
+```
+
+### Upgrading a project database
+
+A database made before schema version 3 needs two steps before daily use. Export first, then migrate:
+
+```bash
+uv run brain export SLUG
+uv run brain migrate SLUG
+```
+
+Until the migration has run, memory stays off for that project and Hermes shows a notice.
 
 ## Configure
 
@@ -45,6 +66,24 @@ The install clones only `src/typedb_brain`, lets Hermes' package manager add the
 - Cron and subagent sessions never write.
 - TypeDB down or slow: no recall, no crash, and at most one short stall per cool-off window. Hermes keeps working.
 
+## What leaves this machine
+
+- Extraction is on by default in primary sessions. It sends secret-filtered conversation windows to Hermes' host (auxiliary) LLM under the task `typedb_brain_extraction`. By default that is Anthropic `claude-sonnet-5-5`, reached through Hermes' own route, not to Anthropic directly: the plugin holds no API key. Point it at another model or provider in `auxiliary.typedb_brain_extraction`.
+- Turn extraction off with `hermes config set memory.extraction false --force` (`false`, `off`, `no` or `0`; a config that cannot be read counts as off). Recall and storing turns keep working.
+- Filtered extraction windows wait in `$HERMES_HOME/plugin-data/typedb_brain/` (owner-only) until they are sent.
+- Everything else stays local: recall, embeddings (fastembed) and storage (TypeDB on `127.0.0.1:1760`). The only other network use is the one-time embedding model download.
+
+## Licenses
+
+- The embedding model `google/embeddinggemma-300m` is under the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).
+- No license has been granted for this code yet: the repository has no license file.
+
+## Secret incidents
+
+- `uv run brain audit-secrets SLUG` finds secrets that slipped past the filter in notes, transcripts and concept names. It never prints the value.
+- `uv run brain purge SLUG` removes a value and rebuilds the database. It is the only command that deletes knowledge; follow [docs/runbooks/purge.md](docs/runbooks/purge.md).
+- `uv run brain spool SLUG` lists the extraction spool, and `uv run brain spool SLUG --retry` re-queues failed jobs. It deletes nothing.
+
 ## Disk use
 
 The first `hermes plugins install` builds environment generations of about 1.6 GB in total under `$HERMES_HOME/installs/`. Reclaim old ones with `hermes pm gc`. The embedding model (about 1.2 GB) is separate.
@@ -72,4 +111,4 @@ scripts/hermes-ref-up --venv && uv run pytest --load-brain-env -m hermes_e2e   #
 scripts/hermes-install-rehearsal [--advisory]              # release route in a scratch home; needs network
 ```
 
-`scripts/hermes-install-rehearsal` installs the committed HEAD with the command above (from a `file://` URL), validates the installed tree, loads it on the pinned Hermes and then on Hermes v1.0.3 without reinstalling. `--advisory` also runs the contract tests against v1.0.3 and current Hermes main; those results are information only.
+`scripts/hermes-install-rehearsal` installs the committed HEAD with the install command (from a `file://` URL), validates the installed tree, loads it on the pinned Hermes, then proves that `hermes plugins update` refuses the pinned install and that `plugins install --force --ref <new SHA>` moves the pin, and finally loads it on Hermes v1.0.3 without reinstalling. `--advisory` also runs the contract tests against v1.0.3 and current Hermes main; those results are information only.
