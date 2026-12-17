@@ -52,7 +52,8 @@ def test_the_real_loader_registers_the_extraction_task(hermes_src, plugin_home):
     ]
     assert len(entries) == 1
     assert entries[0]["plugin"] == "typedb_brain"
-    assert entries[0]["defaults"]["model"] == "claude-sonnet-5-5"
+    # no forced model: the main route's model applies, so Codex accounts work too
+    assert not (entries[0].get("defaults") or {}).get("model")
 
 
 def test_a_structured_reply_comes_back_parsed_with_the_model(hermes_src, plugin_home):

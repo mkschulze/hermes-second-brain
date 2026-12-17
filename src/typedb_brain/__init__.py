@@ -7,7 +7,6 @@ def register(ctx) -> None:
 
     from .hermes_plugin import (
         EXTRACTION_DESCRIPTION,
-        EXTRACTION_MODEL,
         EXTRACTION_TASK,
         EXTRACTION_TITLE,
         TypeDBBrainProvider,
@@ -19,7 +18,6 @@ def register(ctx) -> None:
             EXTRACTION_TASK,
             display_name=EXTRACTION_TITLE,
             description=EXTRACTION_DESCRIPTION,
-            defaults={"model": EXTRACTION_MODEL},
         )
     ctx.register_memory_provider(
         TypeDBBrainProvider()

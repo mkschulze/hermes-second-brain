@@ -189,7 +189,7 @@ Run these from the repo with `uv run brain ...`. `status`, `recall` and `export`
 
 Recall, embeddings (fastembed) and storage (TypeDB on `127.0.0.1:1760`) all stay local. Apart from the one-time model download, the only thing sent anywhere is extraction:
 
-- **Extraction** turns conversation windows into candidate notes. It's on by default in primary sessions. It sends secret-filtered windows to Hermes' auxiliary LLM under the task `typedb_brain_extraction`. By default that's Anthropic `claude-sonnet-5-5`, called through Hermes' own route, not to Anthropic directly. The plugin holds no API key. You can point it at another model in `auxiliary.typedb_brain_extraction`.
+- **Extraction** turns conversation windows into candidate notes. It's on by default in primary sessions. It sends secret-filtered windows to Hermes' auxiliary LLM under the task `typedb_brain_extraction`. By default that's your main chat model on your main route (for example `gpt-6.2-sol` on Codex, or a Claude model on an Anthropic route), called through Hermes' own route, not to Anthropic directly. The plugin holds no API key. You can point it at another model, for example a cheaper one: `hermes config set auxiliary.typedb_brain_extraction.model claude-sonnet-5-5`. Use a model your route accepts; Codex with a ChatGPT account refuses `claude-*` models.
 - **Turn it off** with `hermes config set memory.extraction false --force` (`false`, `off`, `no` and `0` all work, and a config it can't read counts as off). Recall and storing turns keep working.
 - Filtered windows wait in `$HERMES_HOME/plugin-data/typedb_brain/` (owner-only) until they're sent.
 

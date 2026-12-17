@@ -135,9 +135,10 @@ _MAX_SEEN = 512  # short ids remembered per session for the tools (R-11)
 _MAX_LISTED = 20  # candidates one memory_review_list shows
 _USER_TURNS = 3  # recent user turns that may back a steering note (D-04)
 
-# the host auxiliary task extraction runs under (D-01); the user repoints it in auxiliary.<task>
+# the host auxiliary task extraction runs under (D-01). No model default: an empty task model means the main
+# model on the main route, so extraction works on any provider (Codex refuses claude-*); the user repoints it
+# in auxiliary.<task>
 EXTRACTION_TASK = "typedb_brain_extraction"
-EXTRACTION_MODEL = "claude-sonnet-5-5"
 EXTRACTION_TITLE = "typedb_brain extraction"
 EXTRACTION_DESCRIPTION = "Turns finished conversation windows into memory notes for the typedb_brain memory plugin."
 

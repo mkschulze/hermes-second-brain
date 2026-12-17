@@ -13,7 +13,7 @@ def test_readme_names_the_release_data_flow_licenses_and_commands():
         "b50c72b7effaa0830e731316de25e41a47a10fe3",  # commit of tag v0.1.2
         "--enable --yes-deps",
         "auxiliary.typedb_brain_extraction",
-        "claude-sonnet-5-5",
+        "Codex with a ChatGPT account refuses",
         "not to Anthropic directly",
         "memory.extraction",
         "Gemma Terms of Use",
