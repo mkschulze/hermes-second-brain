@@ -43,7 +43,7 @@ You'll need:
 - [uv](https://docs.astral.sh/uv/) and git
 - About 3 GB of disk: 1.2 GB for the embedding model and about 1.6 GB for Hermes' plugin environment
 
-The current release is **v0.1.3**. It's built on the TypeDB 3.16 release candidate.
+The current release is **v0.1.4**. It's built on the TypeDB 3.16 release candidate.
 
 ### 1. Clone it
 
@@ -81,10 +81,10 @@ Do this once per project. The plugin never creates databases itself.
 ### 4. Install the plugin
 
 ```bash
-hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" --ref b8605f23821aa6567bb65ad179310bfb4247063d --enable --yes-deps
+hermes plugins install "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain" --ref 5ced6e17d585a139c6fab4a738417a189894ca8b --enable --yes-deps
 ```
 
-That SHA is the commit of `v0.1.3`. `--ref` only accepts a full 40-character commit SHA, not a tag or a short SHA. To look up the SHA for another tag:
+That SHA is the commit of `v0.1.4`. `--ref` only accepts a full 40-character commit SHA, not a tag or a short SHA. To look up the SHA for another tag:
 
 ```bash
 git ls-remote https://github.com/mkschulze/hermes-second-brain 'refs/tags/<tag>^{}'
