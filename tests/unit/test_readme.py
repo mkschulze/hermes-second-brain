@@ -10,7 +10,7 @@ REHEARSAL = (ROOT / "scripts" / "hermes-install-rehearsal").read_text()
 def test_readme_names_the_release_data_flow_licenses_and_commands():
     for needle in (
         "https://github.com/mkschulze/hermes-second-brain#src/typedb_brain",
-        "b50c72b7effaa0830e731316de25e41a47a10fe3",  # commit of tag v0.1.2
+        "b8605f23821aa6567bb65ad179310bfb4247063d",  # commit of tag v0.1.3
         "--enable --yes-deps",
         "auxiliary.typedb_brain_extraction",
         "Codex with a ChatGPT account refuses",
