@@ -3,10 +3,10 @@ gsd_state_version: "1.0"
 milestone: v1.0
 status: completed
 stopped_at: Milestone v1.0 complete and archived
-last_updated: "2026-12-16T23:50:31.213Z"
+last_updated: "2026-12-17T00:08:12.934Z"
 last_activity: 2026-12-16
 last_activity_desc: "Quick task 261216-x2h: released v0.1.1"
-state_head: a77a75f1734c2b2f927bd2d8406e4f190e781fb3
+state_head: 83e3e0da5b820b5e93b0e631a1c2a88d3bfdba4e
 progress:
   total_phases: 6
   completed_phases: 6
@@ -105,6 +105,7 @@ None yet.
 | 4 | License under Apache-2.0 | 2026-12-17 | f9de8a2 | — |
 | 5 | Release v0.1.2 (Apache-2.0) and point README at it | 2026-12-17 | 3986ae7 | — |
 | 6 | README: using the brain day to day | 2026-12-17 | a77a75f | — |
+| 261217-1jf | Release v0.1.3: extraction follows the main route model (Codex fix) | 2026-12-17 | 83e3e0d | [261217-1jf-release-v0-1-3-extraction-follows-the-ma](./quick/261217-1jf-release-v0-1-3-extraction-follows-the-ma/) |
 
 ## Deferred Items
 
