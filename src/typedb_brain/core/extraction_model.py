@@ -39,7 +39,7 @@ class PlannedNote:
     valid_from: datetime
     origin: Origin
     embedding: tuple[float, ...] | None = None
-    concepts: tuple[str, ...] = ()
+    concepts: tuple[CleanText, ...] = ()
 
 
 @dataclass(frozen=True)

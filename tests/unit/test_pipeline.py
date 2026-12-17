@@ -3,11 +3,15 @@
 from datetime import UTC, datetime
 
 import pytest
+from conftest import TEST_EMBEDDING
 from fake_embedder import FakeEmbedder
 from fake_graph import FakeGraph
 from fake_llm import MODEL_ID, RecordedLlm
 from secret_corpus import ANT
 
+from typedb_brain.adapters.typedb import queries
+from typedb_brain.adapters.typedb.connection import OpenProject
+from typedb_brain.adapters.typedb.repository import Repository
 from typedb_brain.core.extraction_model import BatchMark
 from typedb_brain.core.identifiers import EvidenceRole, NoteKind, Origin
 from typedb_brain.core.project import EmbeddingConfig
@@ -17,6 +21,8 @@ from typedb_brain.extraction import window
 from typedb_brain.extraction.pipeline import Ok, run_job
 from typedb_brain.extraction.spool import Job
 from typedb_brain.extraction.window import Turn, eligible_turns, job_id_for
+
+from .test_repository_guards import FakeDriver
 
 PROJECT = "taxon"
 FILTER = SecretFilter(exact_values=lambda: ())
@@ -140,6 +146,28 @@ def test_one_window_becomes_one_commit_plan():
         j.job_id, "s1", "extract_v1", tuple(t.key for t in j.turns), 1
     )
     assert len(plan.batch.message_keys) == 6
+
+
+def test_a_plan_with_concepts_passes_the_repository_write_boundary():
+    # FakeGraph takes any str; the real Repository.commit requires CleanText concepts (0, 1, 2 here)
+    driver = FakeDriver(
+        empty={queries.BATCH_DONE, queries.BATCH_EXISTS, queries.MENTION_EXISTS}
+    )
+    repo = Repository(driver, OpenProject("test_x", 1, TEST_EMBEDDING))
+    out = go(job(), RecordedLlm([reply(PREF, FLOW, note())]))
+    pref, _, fact = out.plan.notes
+    assert repo.commit(out.plan)
+    mentions = {
+        (r["i"], r["n"])
+        for text, rows in driver.queries
+        if text == queries.PUT_MENTION
+        for r in rows
+    }
+    assert mentions == {
+        (pref.note_id, "ruff"),
+        (pref.note_id, "taxon"),
+        (fact.note_id, "database"),
+    }
 
 
 def test_a_dated_note_uses_that_date_and_links_stay_inside_the_plan():

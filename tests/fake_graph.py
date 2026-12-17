@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typedb_brain.core.extraction_model import BatchState, CommitPlan, Neighbour
 from typedb_brain.core.identifiers import Decision, ExtractionState
 from typedb_brain.core.ports import NoteRecord, NoteSummary
+from typedb_brain.core.secrets import ensure_clean
 
 STEERING = frozenset({"user_preference", "architectural_rule"})
 RETRACTED_CONTENT = "[retracted]"
@@ -188,7 +189,8 @@ class FakeGraph:
                     "valid_from": n.valid_from,
                     "origin": n.origin.value,
                     "vector": None if n.embedding is None else list(n.embedding),
-                    "concepts": n.concepts,
+                    # CleanText only, as Repository.commit requires
+                    "concepts": tuple(map(ensure_clean, n.concepts)),
                 }
                 changed = True
         for k in plan.links:

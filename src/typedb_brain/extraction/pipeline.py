@@ -91,15 +91,18 @@ def _clean(secret_filter: SecretFilter, text: str) -> CleanText | None:
     return None if REDACTED in cleaned or is_masked(cleaned) else cleaned
 
 
-def _concepts(secret_filter: SecretFilter, names: tuple[str, ...]) -> tuple[str, ...]:
+def _concepts(
+    secret_filter: SecretFilter, names: tuple[str, ...]
+) -> tuple[CleanText, ...]:
     """canon_concept before the filter (D-15); a name the filter touched, or that is not canonical
-    afterwards, is dropped so Repository's canonical-name assertion can never fail a commit."""
-    out: dict[str, None] = {}
+    afterwards, is dropped so Repository's canonical-name assertion can never fail a commit.
+    Names stay CleanText: Repository.commit refuses a plain str (ensure_clean)."""
+    out: dict[CleanText, None] = {}
     for name in names:
         try:
             cleaned = _clean(secret_filter, canon_concept(name))
             if cleaned is not None and canon_concept(cleaned) == cleaned:
-                out[str(cleaned)] = None
+                out[cleaned] = None
         except ValueError:
             continue
     return tuple(out)
